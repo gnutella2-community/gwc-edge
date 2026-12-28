@@ -18,7 +18,8 @@ runs on the Cloudflare Workers Free plan, with a D1 database.
 
 In Shareaza, press **F9** to open Discovery. If `http://gwc-edge.net/` is already
 listed, you are done: the
-[Prev-I fork](https://github.com/Prev-I/Shareaza) has included it since 2.7.11.2.
+[Prev-I fork](https://github.com/gnutella2-community/Shareaza) has included it
+since 2.7.11.2.
 
 Otherwise, right-click and choose **Add Service…**, change **Type** from
 *G1 GWebCache* to **G2 GWebCache**, and enter `http://gwc-edge.net/`. Keep your

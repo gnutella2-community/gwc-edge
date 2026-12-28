@@ -30,9 +30,9 @@ fails, and use `docs/operations.md` to find out why.
   release.**
   - The official 2.7.10.2 is what most of the G2 network runs, and sends
     `client=RAZA`.
-  - The `docs/ORACLE.md` of github.com/Prev-I/Shareaza covers running
-    2.7.10.2 and the fork's current release (2.7.11.x) under Wine on Linux.
-    WSL2 is untested there.
+  - The `docs/ORACLE.md` of github.com/gnutella2-community/Shareaza covers
+    running 2.7.10.2 and the fork's current release (2.7.11.x) under Wine on
+    Linux. WSL2 is untested there.
   - The fork's builds send `client=RAZI`, not `RAZA`. Stages 2 and 3 were run
     with its 2.7.11.1 and 2.7.11.2. The same document lists the security
     flaws its audit found in code added after 2.7.10.2, and the fork releases

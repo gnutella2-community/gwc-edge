@@ -267,7 +267,7 @@ A new cache has no hubs and no clients until others know about it.
   - testing it with a real Shareaza, as a leaf and as a hub;
   - a week of observation.
 - **A Shareaza default list.** The
-  [`Prev-I/Shareaza`](https://github.com/Prev-I/Shareaza) fork keeps a default
+  [Prev-I fork](https://github.com/gnutella2-community/Shareaza) keeps a default
   list of its own, `Data/DefaultServices.dat`, built from caches it has
   tested. To propose a cache for it, open an issue in that repository. An
   entry is one line in the file's Gnutella2 block:

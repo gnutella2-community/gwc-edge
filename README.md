@@ -9,8 +9,8 @@ GWebCache is a small web service that keeps a list of recent hubs and of other
 caches. A client asks it for addresses, then connects to the network directly:
 searches and downloads never pass through the cache.
 
-`gwc-edge` implements GWebCache v2 for Shareaza 2.7.x. It is written in Rust and
-runs on the Cloudflare Workers Free plan, with a D1 database.
+`gwc-edge` implements GWebCache v2 for Shareaza 2.7 and later. It is written in
+Rust and runs on the Cloudflare Workers Free plan, with a D1 database.
 
 **Public cache:** [`http://gwc-edge.net/`](http://gwc-edge.net/)
 

@@ -29,15 +29,15 @@ fails, and use `docs/operations.md` to find out why.
 - [ ] **A Windows machine or VM with Shareaza 2.7.10.2 or a Prev-I fork
   release.**
   - The official 2.7.10.2 is what most of the G2 network runs, and sends
-    `client=RAZA`.
+    the vendor code `RAZA`.
   - The `docs/ORACLE.md` of github.com/gnutella2-community/Shareaza covers
-    running 2.7.10.2 and the fork's current release (2.7.11.x) under Wine on
-    Linux. WSL2 is untested there.
-  - The fork's builds send `client=RAZI`, not `RAZA`. Stages 2 and 3 were run
-    with its 2.7.11.1 and 2.7.11.2. The same document lists the security
-    flaws its audit found in code added after 2.7.10.2, and the fork releases
-    that fix them. Stage 3 keeps the client running as a public hub for hours:
-    stay with it.
+    running 2.7.10.2 and the fork's current release under Wine on Linux. WSL2
+    is untested there.
+  - The fork's releases send the vendor code `RAZC` from 2.8.0.0 and `RAZI`
+    before it, never `RAZA`. Stages 2 and 3 were run with its 2.7.11.1 and
+    2.7.11.2. The same document lists the security flaws its audit found in
+    code added after 2.7.10.2, and the fork releases that fix them. Stage 3
+    keeps the client running as a public hub for hours: stay with it.
   - For stage 3 you also need:
     - a public IPv4 address, not behind carrier-grade NAT;
     - one TCP port forwarded to it (Shareaza's default is 6346).
@@ -165,9 +165,9 @@ Menu names may differ slightly between builds.
 **Watch:**
 - **Workers Logs:** within a minute, a `hostfile` line, then a `urlfile`
   line right after it. Shareaza sends the urlfile query only while it knows
-  fewer than 10 caches. Both lines should have `client: "RAZA"` (`"RAZI"`
-  for the Prev-I fork), the Shareaza version, `outcome: "ok"`, and for
-  the hostfile `hosts_sent` above 0.
+  fewer than 10 caches. Both lines should have `client: "RAZA"` (for
+  the Prev-I fork `"RAZC"`, or `"RAZI"` before 2.8.0.0), the Shareaza
+  version, `outcome: "ok"`, and for the hostfile `hosts_sent` above 0.
 - **Shareaza's Discovery window:** this cache's access count goes up, and its
   failure count stays at 0. Two failures in a row remove a cache from
   Shareaza's list, entirely.
@@ -247,7 +247,7 @@ the reply is not an `OK`, wait an hour before trying again.
 
 **Watch:**
 - **dkac's verification ping:** soon afterwards, a `ping` request line in
-  this cache's logs whose `client` is neither `RAZA` nor `RAZI`. The logs
+  this cache's logs whose `client` is not `RAZA`, `RAZC` or `RAZI`. The logs
   never carry the requester's address, so the client code is how dkac's
   request shows.
 - **dkac's listing:** later, this cache in dkac's urlfile:

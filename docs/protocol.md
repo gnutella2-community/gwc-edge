@@ -41,10 +41,11 @@ file. The `.java` files are WireShare's, from
   last release of the original project and the one most hubs run. Both
   differences come from the ansani/Shareaza line, commit `64541b5d5` ("Soft
   name change", 2017-10-03). They ship in its releases from 2.7.10.3-beta.2 to
-  2.7.10.6, and so in the Prev-I fork's builds (2.7.10.6, and 2.7.11.x from
+  2.7.10.6, and so in the Prev-I fork's releases (2.7.10.6, and 2.7.11.x from
   `previ.5`):
   - It reports vendor `RAZI` (`Shareaza.h:444`), so its G2 gets carry
-    `client=RAZI2.7.10.6`; 2.7.10.2 reports `RAZA`.
+    `client=RAZI2.7.10.6`; 2.7.10.2 reports `RAZA`. From 2.8.0.0 the
+    Prev-I fork reports `RAZC` and keeps the `iShareaza` User-Agent.
   - Its User-Agent is `iShareaza <version>` (`Shareaza.cpp:1109-1111`), where
     2.7.10.2 sends `Shareaza <version>`.
   - Nothing here depends on either value.

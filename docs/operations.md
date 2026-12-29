@@ -431,7 +431,8 @@ paste it into an issue, a pull request or a document.
 |---|---|---|
 | `RAZA 2.7.10.2` | `Shareaza 2.7.10.2` | Shareaza 2.7.10.2, the last official release (SourceForge, 2017). About 60% of the sampled third-party requests over 15 hours on 2026-11-09 and 10. |
 | `RAZI 2.7.10.3` | (not in a tail) | ivan386's iShareaza fork: it moved to 2.7.10.3 on 2017-09-25 and to the vendor code `RAZI` on 2017-10-03 ("Soft name change"), and stayed at 2.7.10.3 until ansani's 2.7.10.4 in 2022. |
-| `RAZI 2.7.11.x` | `iShareaza 2.7.11.x` | The Prev-I fork, the client this project tests with (`previ.5` and later). ansani's 2.7.10.4 to 2.7.10.6 builds, and this fork's `previ.1` to `previ.4` (2.7.10.6), send `RAZI` too. |
+| `RAZC` | (not in a tail) | The Prev-I fork, the client this project tests with, from 2.8.0.0 (2026-12-29). The User-Agent stays `iShareaza <version>`. Unpublished builds can send it with an older version. First sampled on 2026-12-28, as `RAZC 2.7.11.10`; 2.8.0.0 not yet sampled on 2026-12-29. |
+| `RAZI 2.7.11.x` | `iShareaza 2.7.11.x` | The Prev-I fork before 2.8.0.0, from `previ.5`. ansani's 2.7.10.4 to 2.7.10.6 builds, and this fork's `previ.1` to `previ.4` (2.7.10.6), send `RAZI` too. |
 | `RAZA 3.0.0.0` | `Shareaza 3.0.0.0` | No official Shareaza 3.0 exists: probably a self-built or relabelled Shareaza. In one evening's tail it queried about every 30 minutes, Shareaza's default access period. |
 | `RAZA 2.2.3.0` | (not in a tail) | Shareaza 2.2.3.0: its source carried that version from November to December 2006 (2.2.4.0). First sampled on 2026-11-13. |
 | `ENVY 4.0` | `Envy 4.0` | Envy 4.0, GetEnvy's multi-network P2P client for Windows: tagged `4.0` on 2020-01-21, moved to 4.1 on 2020-02-13. It reports only major.minor, glued to the code on G2 (`client=ENVY4.0`). First sampled on 2026-11-13. |

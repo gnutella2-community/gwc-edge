@@ -89,7 +89,7 @@ This takes about 15 minutes on a free Cloudflare account. You need:
 
   ```bash
   git clone https://github.com/gnutella2-community/gwc-edge && cd gwc-edge
-  mise trust && mise install rust@1.99.1 node npm:wrangler cargo:worker-build
+  mise trust && mise install rust@1.101.0 node npm:wrangler cargo:worker-build
   ```
 
   A plain `mise install` also installs the development tools, including the

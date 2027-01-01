@@ -50,11 +50,11 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           # The stable toolchain only; the fuzz job installs the nightly.
-          install_args: rust@1.99.1 cargo-deny cargo:cargo-llvm-cov
+          install_args: rust@1.101.0 cargo-deny cargo:cargo-llvm-cov
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: stable toolchain is the default (the nightly is for fuzzing only)
-        run: rustc --version | grep -q '^rustc 1\.99\.1 '
+        run: rustc --version | grep -q '^rustc 1\.101\.0 '
       - name: migrations are frozen (v0.1.0 on; a change is a new, listed file)
         run: scripts/check-migrations.sh
       - name: rustfmt
@@ -96,7 +96,7 @@ jobs:
       - uses: jdx/mise-action@8418fedb1110381a0d3ba51a7a415d7c1b884550 # v5.2.2
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: rust@1.99.1 node npm:wrangler cargo:worker-build
+          install_args: rust@1.101.0 node npm:wrangler cargo:worker-build
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: fetch crates (the drill's fixture test runs cargo offline)

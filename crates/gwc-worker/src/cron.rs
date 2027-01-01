@@ -369,8 +369,7 @@ async fn check_hubs(
         // Only a hub's reply vouches for the hubs it names (ADR-0012).
         let named = exchange
             .as_ref()
-            .map(|e| e.named_hosts(queue.g1))
-            .unwrap_or_default();
+            .map_or_default(|e| e.named_hosts(queue.g1));
         log_hub(
             config,
             queue.g1,

@@ -7,7 +7,7 @@
 # The second, dated nightly is for `cargo fuzz` only (sanitizers need it);
 # everything else builds with the stable toolchain, which stays the default.
 rust = [
-  { version = "1.99.1", components = "rustfmt,clippy,llvm-tools", targets = "wasm32-unknown-unknown" },
+  { version = "1.101.0", components = "rustfmt,clippy,llvm-tools", targets = "wasm32-unknown-unknown" },
   { version = "nightly-2026-10-20", profile = "minimal" },
 ]
 node = "24.21.0"

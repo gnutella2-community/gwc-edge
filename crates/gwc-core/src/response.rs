@@ -145,8 +145,7 @@ impl HostEntry {
                 .to_owned(),
             self.uptime
                 .filter(|&u| u > 60 && u < year)
-                .map(|u| u.to_string())
-                .unwrap_or_default(),
+                .map_or_default(|u| u.to_string()),
             leaves(self.max_leaves).unwrap_or_default(),
         ];
         let used = fields

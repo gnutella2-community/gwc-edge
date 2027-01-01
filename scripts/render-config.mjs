@@ -103,12 +103,20 @@ export function mayBePublic(host) {
 }
 
 /**
+ * The Worker's own pages (`route::fixed_page` in gwc-core). Both sides are
+ * tested on crates/gwc-core/testdata/canonical_paths.json.
+ */
+const RESERVED_PATHS = ["/stats", "/healthz", "/robots.txt"];
+
+/**
  * The host of a canonical URL, or an error. The rule is narrower than the
  * Worker's own (`cache_url::normalize`) and accepts only URLs it leaves
  * unchanged, so a URL that renders also passes the Worker's configuration
  * check and is listed exactly as given: plain http://, port 80, a lowercase
  * DNS name, printable ASCII without | ? # @ \, 12 to 255 characters, and a
- * path that Shareaza's clean-up (strip trailing . and /, keep one /) keeps.
+ * path that Shareaza's clean-up (strip trailing . and /, keep one /) keeps,
+ * without . or .. segments, and that the Worker does not answer with a page of
+ * its own.
  */
 export function canonicalHost(url) {
   const fail = (why) => {
@@ -129,6 +137,10 @@ export function canonicalHost(url) {
   const kept = path.replace(/[./]+$/, "");
   if (path !== (path.endsWith("/") || kept === "" ? `${kept}/` : kept)) {
     fail("would be rewritten by Shareaza's clean-up (trailing . or //)");
+  }
+  if (/\/(\.|%2e){1,2}(\/|$)/i.test(path)) fail("has a . or .. segment, which resolves to another path");
+  if (RESERVED_PATHS.includes(path)) {
+    fail(`ends on ${path}, which the Worker answers with a page of its own, never as a cache`);
   }
   return host;
 }

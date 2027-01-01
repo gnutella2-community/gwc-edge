@@ -23,7 +23,8 @@ crates/gwc-testclient/  native client that sends requests in Shareaza 2.7.10.6's
                     src/bin/gwc_seed.rs is the seeding tool scripts/seed.sh runs.
                     Its HTTP client does not use gwc-core; gwc_seed and the D1
                     counter tests do
-crates/gwc-core/testdata/hostnames.json  hostname cases shared with render-config.mjs (ADR-0017)
+crates/gwc-core/testdata/hostnames.json  hostname cases shared with render-config.mjs (ADR-0017);
+                    canonical_paths.json does the same for the canonical URL's path
 fuzz/               its own manifest, lockfile, targets and committed corpus
 migrations/         D1 migrations, applied in order by wrangler
 docs/protocol.md    the protocol authority: GWC v2 as Shareaza speaks it, with citations
@@ -221,7 +222,9 @@ every deploy.
 - **Hostname validation has one set of cases.** `gwc_core::cache_url` and
   `scripts/render-config.mjs` are tested against the same cases,
   `crates/gwc-core/testdata/hostnames.json`; change the rule in both and add
-  the case there (ADR-0017).
+  the case there (ADR-0017). The canonical URL's path works the same way:
+  a new page with a path of its own (`route::fixed_page`) also goes into
+  `RESERVED_PATHS` in `render-config.mjs` and into `canonical_paths.json`.
 - **Never paste `wrangler tail` output** into an issue, a pull request or a
   document: it carries requesters' addresses and locations
   (`docs/operations.md`).

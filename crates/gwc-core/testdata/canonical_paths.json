@@ -1,0 +1,6 @@
+{
+  "comment": "Paths of a canonical URL. reserved: the Worker answers them with a page of its own (route::fixed_page), so a cache there never answers a client. dot_segments: resolved by the URL standard before the Worker sees the path, so it would answer another one. Run by gwc_core::config and scripts/render-config.test.mjs.",
+  "reserved": ["/stats", "/healthz", "/robots.txt"],
+  "dot_segments": ["/gwc/../stats", "/./stats", "/%2e/stats", "/a/%2E./stats", "/a/../gwc/"],
+  "allowed": ["/", "/gwc/", "/gwc.php", "/a..b/gwc.php", "/.gwc/", "/stats/", "/Stats", "/stats.php", "/gwc/stats"]
+}

@@ -102,7 +102,10 @@ Pick one URL, for example `http://gwc.example.org/`. It must be:
 - **plain `http://`**;
 - **on port 80;**
 - **a hostname in your zone**, with no existing DNS record. Cloudflare creates
-  the record.
+  the record;
+- **not on `/stats`, `/healthz` or `/robots.txt`.** The Worker answers those
+  paths with pages of its own, so a cache there would never answer a client.
+  The deploy refuses them, and a path with a `.` or `..` segment.
 
 This is the URL every client will store, and the cache lists it in its own
 replies.

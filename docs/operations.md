@@ -1227,7 +1227,8 @@ with green CI?" fails with an `::error::` saying why:
 **Deploy fails.** The `deploy` workflow stops at the first failing step of
 `scripts/deploy.sh`.
 - At `render-config`: `GWC_CANONICAL_URL` is not a lowercase `http://` URL
-  on a DNS name, port 80, ending in a path; or `GWC_ADVERTISE` is anything
+  on a DNS name, port 80, ending in a path other than `/stats`, `/healthz` and
+  `/robots.txt`, without `.` or `..` segments; or `GWC_ADVERTISE` is anything
   but exactly `off` or `on` (the renderer does not trim it; unset or empty
   means `off`).
 - At the G1 check, before any migration: `GWC_G1_DATABASE_ID must identify

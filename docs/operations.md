@@ -222,8 +222,8 @@ safe side: G1 goes off.
   - **Do not start `ci` again on the release production runs while G1 is
     on.** While that run is in progress, or if it turns red, the gate no
     longer passes the tag production runs, and a switch-off in that window
-    deploys the release before it as a rollback. For 0.8.3 that is
-    0.8.2, whose replies make WireShare ban the cache.
+    deploys the release before it as a rollback. With 0.8.3 in production that
+    is 0.8.2, whose replies make WireShare ban the cache.
   - **A D1 quota that is already used up.** D1 refuses every query until 00:00
     UTC, so the `g1_off` deploy fails at its migration step. The way out is
     to delete the variable and deploy again after 00:00 UTC.

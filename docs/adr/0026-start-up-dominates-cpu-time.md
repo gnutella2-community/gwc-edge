@@ -2,6 +2,7 @@
 
 **Status:** accepted, 2026-11-18, after a production tail of the smaller
 module (pull request #39). Qualifies the "10 ms CPU" budget in `AGENTS.md`.
+Amended by ADR-0033 (the byte budget).
 
 ## Context
 Field test stage 5 (`docs/field-test-plan.md`) failed its CPU row. Over the

@@ -405,6 +405,26 @@ No line carries the requester's address.
 A panic writes no request line; it appears as an uncaught exception in the
 invocation log.
 
+### Reading a panic's stack trace
+
+The log should have the panic's message, its source file and line, and a stack
+trace, as `wrangler dev` shows them. This was not checked on a panic in
+production. The module ships without its function names (ADR-0033), so the
+trace gives a place in the module, `0x…`, for each function instead of a name.
+To get the names:
+
+1. Check out the release tag that production ran when it panicked. The summary
+   of each `deploy` run has the tag and the commit it deployed; `git_sha` in
+   `/stats` is only the build running now. Releases up to 0.8.3 still have the
+   names in their own traces.
+2. Build it with the names, with the tools `mise.toml` pins:
+   `scripts/build-worker.sh --keep-names`.
+3. Look the places up, as many as needed:
+   `node scripts/wasm-names.mjs lookup 0x7c18b 0x6930c`.
+
+The places match only a build of the same commit. The next build, a deploy's
+included, drops the names again.
+
 ## `/stats`
 
 | Field | Meaning |

@@ -50,7 +50,10 @@ scripts/render-config.mjs  validates the deploy inputs, renders wrangler.deploy.
                     derives every instance name (`instanceNames`); testdata/ holds the golden
                     renders that prove production's output unchanged
 scripts/lib.sh      D1 database lookup shared by deploy.sh and seed.sh
-scripts/wasm-size.sh the built module's byte budget (ADR-0026), run in CI after the build
+scripts/build-worker.sh  the build command of both wrangler configs: worker-build, then the function names go
+                    (ADR-0033); `--keep-names` keeps them, to read a stack trace
+scripts/wasm-names.mjs  drops or checks the module's `name` section, and names the function at a trace's offset
+scripts/wasm-size.sh the built module's byte budget (ADR-0026, ADR-0033) and no function names, run in CI after the build
 scripts/ci-gate.mjs the deploy workflow's gate: an annotated release tag on main's first-parent history, with green CI
                     on its commit (ADR-0029; ADR-0018, 0025 before it)
 scripts/g1-guard.mjs ADR-0028's hourly switch-off rule: projects the account's three daily quotas from the
@@ -65,7 +68,7 @@ scripts/g1-test-worker.mjs  the Worker entry point of integration.sh's G1 phase
 .github/workflows/  ci.yml (every check), deploy.yml (gated deploy of a release tag; G1 on when `GWC_G1_DATABASE_ID` is
                     set, off for a run by hand with `g1_off`), prod-smoke.yml (daily production check),
                     g1-guard.yml (hourly quota guard while G1 is on: starts a `g1_off` deploy and opens an issue)
-wrangler.jsonc      Worker config; build runs worker-build
+wrangler.jsonc      Worker config; build runs scripts/build-worker.sh
 wrangler.no-d1.jsonc  tests only: the Worker without D1, for degraded-mode tests
 mise.toml           every tool, pinned; CI installs from the same file
 mise.lock           checksums and URLs for the tools mise downloads; `mise lock` refreshes it
@@ -153,7 +156,8 @@ every deploy.
   written test-first. `gwc-worker` only moves data between HTTP, D1 and core.
 - **Never `strip` the release profile.** It removes the custom sections
   wasm-bindgen needs and the build fails with "externref table required for
-  catch wrappers".
+  catch wrappers". `scripts/build-worker.sh` drops the one that is safe to
+  drop, after the build (ADR-0033).
 - **Count D1 row writes.** The Free plan allows 100,000 rows written per day and
   fails every query beyond it until 00:00 UTC. Each row a statement changes is
   one written row, an in-place `UPDATE` included, and each index on a changed

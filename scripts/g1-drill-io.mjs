@@ -143,7 +143,7 @@ export class JsonStream {
 }
 
 /** Fields of the Worker's log lines the report may hold, each with the one type it is kept as. Nothing a client chose, nothing that names a place. */
-const CRON_FIELDS = { picked: "number", verified: "number", alive_full: "number", dead: "number", deleted: "number", candidates_added: "number", purged: "number", evicted: "number",
+const CRON_FIELDS = { picked: "number", verified: "number", alive_full: "number", dead: "number", deleted: "number", named: "number", named_listed: "number", candidates_added: "number", candidates_delisted: "number", relisted: "number", purged: "number", evicted: "number",
   caches_pinged: "number", caches_verified: "number", caches_failed: "number", skipped_budget: "number", leaked_sockets: "number", slot_wait_ms: "number", verification_failed: "boolean",
   subrequests: "number", ms: "number" };
 const REQUEST_FIELDS = { kind: "label", net: "label", outcome: "label", update: "label", hosts_sent: "number", caches_sent: "number", rate_limit: "label" };

@@ -415,6 +415,9 @@ address, coalescing and URL checks. No G2 records cross over.
   Reject the same four non-capacity reasons as G2, contradictory roles,
   Foxy agents and G2-only replies. If present, `Content-Type` must be the
   classic type and `Accept` must include it.
+- `X-Try-Ultrapeers` in the reply is read like `X-Try-Hubs`, and only counted:
+  the cron logs how many addresses were named and stores none (ADR-0034).
+  `X-Try-Hubs` in a G1 reply holds G2 hubs (GnucDNA) and is ignored.
 - Ping a submitted G1 cache with `ping=1&get=1&urlfile=1&net=gnutella`
   and the usual client and version. Cachechu answers a bare ping in GWC1
   format (ADR-0023). Require a v2 pong explicitly listing `gnutella`.
@@ -569,17 +572,23 @@ address, coalescing and URL checks. No G2 records cross over.
   - Continuation lines are appended rather than replacing the value.
   - Entries must pass the hub-address rules. At most 50 are kept.
   - Taken only from replies judged `verified` or `alive_full`, and only
-    entries at most 24 h old, newest first, within the 150-candidate cap.
+    entries at most 24 h old, newest first, at most 15 from one reply, within
+    the 150-candidate cap. A missing time, or one in the future, counts as now.
+  - An address that failed its check is not taken again for 6 hours, however
+    often it is named (best effort, ADR-0034).
 - **When** (the verifying cron, every 10 minutes, ADR-0012): at most 16 hubs a
   run, 5 at a time, 8 s each. New self-registrations come first; listed hubs
   are checked again no sooner than 90 minutes after their last check, however
   often they refresh (3 places a run are reserved for them); a `dead` hub
-  only after it registers again and its backoff (10 minutes, doubling per
-  failure, at most a day) has passed; candidates last.
+  after it registers again and its backoff (10 minutes, doubling per failure, at
+  most a day) has passed, or as a candidate (below); candidates last. At most
+  one candidate per /24 waits at a time.
 - **What a result does:** success lists the hub (`last_seen = now`,
   `failures = 0`). A listed hub survives one failure and is retried 10
   minutes later; two in a row make it `dead`. A self-registered hub that
-  fails its first check is `dead`; a failed candidate is deleted.
+  fails its first check is `dead`, and so is a failed candidate. A `dead` hub
+  that only other hubs brought here becomes a candidate again when a listed hub
+  names it, 6 hours after its last check or later (ADR-0034).
 
 **Cache verification** (`ping`, the same cron, ADR-0012):
 - **Request:** `GET <url>?ping=1&get=1&urlfile=1&net=gnutella2&client=TEST&version=gwc-edge+<version>`,
@@ -652,7 +661,8 @@ by part (`gwc_core::update`, ADR-0010):
   may be `X-Try-Hubs` candidates awaiting a handshake; self-registered hubs
   awaiting one count only against the 500. `dead` hubs are kept outside that
   cap, at most 1,000, and deleted after 48 h without being seen or checked
-  (ADR-0012).
+  (ADR-0012), or after 6 h if they are candidates that never answered. A
+  candidate whose hint is 24 h old and that still waits is deleted (ADR-0034).
 - A hub that reaches the cache over IPv6 while claiming its IPv4 is not
   stored: the addresses differ (ADR-0010).
 - `url=` on this cache's own host and port is never stored, whatever the path:
@@ -660,7 +670,9 @@ by part (`gwc_core::update`, ADR-0010):
 - A hub's row is written at most once per 30 minutes by its own updates,
   whatever its status or port. After that, a listed hub on the same port is
   refreshed; on a new port it returns to `unverified`; an `unverified` hub is
-  queued again for the cron. A `dead` hub stays `dead`: its update is written,
+  queued again for the cron. A hub that registers while it is still an
+  `X-Try-Hubs` candidate does not wait for the 30 minutes (ADR-0034). A `dead`
+  hub stays `dead`: its update is written,
   queueing it for a check, only once its backoff has passed and only if it is
   not already queued. Only the cron lists a hub, and only a successful
   handshake resets a hub's failures (ADR-0012).
@@ -780,7 +792,7 @@ what `gwc-edge` does. "Approved" means the project owner decided it.
 | 12 | Hubs register with their IP. | A hub behind NAT may report a private address (`Network.m_pHost`). | Not stored, answered `OK` (#3). | **approved** (with #3) |
 | 13 | Never an empty body for an allowed client (brief addendum). | A pong on a G1 get is a failure (`DS:1641-1646`). | A ping without a get gets a pong on any network; G1 gets still get none. | **approved** |
 | 14 | `net` missing → assume `gnutella2`. | Shareaza always sends `net` (`DS:1413-1431`, `DS:1858-1863`); GWC2 implies Gnutella is the default. | A missing or empty `net` is Gnutella: only the self line, no pong, nothing stored. A lone ping still gets the pong. | **approved** |
-| 15 | Hubs are purged 24 h after their last successful update or verification. | — | Hubs leave the hostfile after 2 h, as the brief says. `dead` rows are kept for 48 h after they were last seen or checked, so that a failing host re-registering cannot loop through inserts (ADR-0012). | resolved |
+| 15 | Hubs are purged 24 h after their last successful update or verification. | — | Hubs leave the hostfile after 2 h, as the brief says. `dead` rows are kept for 48 h after they were last seen or checked, so that a failing host re-registering cannot loop through inserts (ADR-0012); candidates that never answered, for 6 h after their check (ADR-0034). | resolved |
 
 ## Test coverage of these findings
 

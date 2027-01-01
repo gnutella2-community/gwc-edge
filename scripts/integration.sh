@@ -25,7 +25,7 @@ fake_port="${GWC_FAKE_PORT:-$((port + 10))}"
 # blocked, which counts as a failed check.
 test_dial="4.2.2.1=127.0.0.1:$fake_port"                  # a hub with room
 test_dial+=",4.2.5.1=127.0.0.1:$((fake_port + 1))"       # a full hub, with X-Try-Hubs
-test_dial+=",4.2.5.2=127.0.0.1:$((fake_port + 16))"      # a full hub with two fresh candidates
+test_dial+=",4.2.5.2=127.0.0.1:$((fake_port + 16))"      # a full hub with three fresh candidates
 test_dial+=",4.2.6.1=127.0.0.1:$((fake_port + 2))"       # a leaf
 test_dial+=",4.2.7.1=127.0.0.1:$((fake_port + 4))"       # nothing listening
 test_dial+=",4.2.8.1=127.0.0.1:$((fake_port + 5))"       # never answers
@@ -468,6 +468,9 @@ stats="$(curl -fsS "${base}stats?net=gnutella")"
 for want in '"alive_full":2' '"dead":128' '"urlfile":8' '"other_net":0' '"advertise":"off"'; do
   grep -Fq "$want" <<<"$stats" || fail "G1 stats: $stats"
 done
+# G1 counts the hosts it is told about, and stores none (ADR-0034).
+await_log '"named":1,"named_listed":0,'
+[ "$(g1_sql "SELECT count(*) AS n FROM hubs WHERE source='try_hubs'" | grep -o '"n": [0-9]*')" = '"n": 0' ] || fail "G1 stored a hint"
 full="$(g1_sql "SELECT count(*) AS n FROM hubs WHERE status='alive_full' AND ip IN ('4.2.5.1','4.2.5.2')")"
 grep -q '"n": 2' <<<"$full" || fail "G1 full hosts: $full"
 # The pool fixtures below count on three hosts.
@@ -889,7 +892,8 @@ g2_measure 6.4.4.4 '&url=http://over.example.net/' url:full
 echo "integration: cache G2 refusal $(grep -i '^X-Test-Reads:' <<<"$headers")"
 
 # Unverified cap. The only hub due is 4.2.5.2, which the cron finds full and
-# which offers two fresh candidates, 4.2.3.1 (newer) and 4.2.3.3 (fake_peer).
+# which offers three fresh candidates: 4.2.3.1, the older 4.2.4.3, and 4.2.3.5
+# in the /24 of the first (fake_peer).
 # The run takes what the counter leaves of 150: with 150 candidates counted it
 # takes none, with 149 it takes the newer one only. The cron recounts the
 # counters from the table, so each run starts from the hub row and the figures
@@ -907,18 +911,106 @@ g2_offerer() {
 g2_offerer 150
 g2_run_cron
 [ "$(g2_hub_row 4.2.5.2 "status='alive_full'")" = '"n": 1' ] || fail "G2 cron never handshook the full hub"
-[ "$(g2_sql "SELECT count(*) AS n FROM hubs WHERE ip LIKE '4.2.3.%'" | grep -o '"n": [0-9]*')" = '"n": 0' ] \
+[ "$(g2_sql "SELECT count(*) AS n FROM hubs WHERE source='try_hubs'" | grep -o '"n": [0-9]*')" = '"n": 0' ] \
   || fail "G2 cron admitted a candidate past 150 unverified"
 g2_offerer 149
 g2_run_cron
 [ "$(g2_hub_row 4.2.5.2 "status='alive_full'")" = '"n": 1' ] || fail "G2 cron never handshook the full hub at 149"
-[ "$(g2_sql "SELECT count(*) AS n FROM hubs WHERE ip LIKE '4.2.3.%'" | grep -o '"n": [0-9]*')" = '"n": 1' ] \
+[ "$(g2_sql "SELECT count(*) AS n FROM hubs WHERE source='try_hubs'" | grep -o '"n": [0-9]*')" = '"n": 1' ] \
   || fail "G2 cron did not admit exactly one candidate at 149 unverified"
 [ "$(g2_hub_row 4.2.3.1 "status='unverified' AND source='try_hubs'")" = '"n": 1' ] \
   || fail "G2 cron admitted the older candidate, not the newer one"
 # The reconcile counts what the table holds: 4.2.5.2 is live and not
 # unverified, the one candidate is both.
 [ "$(g2_counts)" = 'caches=50 hubs_live=2 hubs_unverified=1' ] || fail "G2 cron counters after the cap: $(g2_counts)"
+
+# Hints (ADR-0034). 4.2.5.2 names 4.2.3.1, 4.2.4.3 and 4.2.3.5 again. The
+# first was listed once and failed its last check seven hours ago: it is
+# queued again, without what its owner said of itself. The second failed five
+# hours ago: it is left alone.
+g2_offerer 0
+g2_sql "INSERT INTO hubs (ip,port,status,source,vendor,leaves,first_seen,last_seen,last_checked,failures) VALUES
+  ('4.2.3.1',7000,'dead','try_hubs','RAZA',9,1,$((g2_now - 30000)),$((g2_now - 7 * 3600)),2),
+  ('4.2.4.3',6346,'dead','try_hubs',NULL,NULL,1,0,$((g2_now - 5 * 3600)),0);" >/dev/null
+g2_run_cron
+[ "$(g2_hub_row 4.2.3.1 "status='unverified' AND port=6346 AND failures=2 AND last_checked IS NULL AND vendor IS NULL AND leaves IS NULL")" = '"n": 1' ] \
+  || fail "a delisted hub that was named again was not queued"
+[ "$(g2_hub_row 4.2.4.3 "status='dead' AND last_checked=$((g2_now - 5 * 3600))")" = '"n": 1' ] \
+  || fail "a hint that failed five hours ago was queued again"
+run="$(curl "${curl_opts[@]}" "${base}stats")"
+grep -Fq '"candidates_added":1,"candidates_delisted":1,' <<<"$run" || fail "G2 stats after the hint: $run"
+# Its check is blocked, so it fails: kept as dead, its failures unchanged, and
+# not queued again by the same hub's next reply.
+g2_sql "UPDATE hubs SET last_checked=1 WHERE ip='4.2.5.2';" >/dev/null
+g2_run_cron
+[ "$(g2_hub_row 4.2.3.1 "status='dead' AND failures=2 AND last_seen=0 AND last_checked>=$g2_now")" = '"n": 1' ] \
+  || fail "a failed hint was not remembered"
+# The reply was used: with 4.2.3.1 no longer waiting, 4.2.3.5 gets its /24.
+[ "$(g2_hub_row 4.2.3.5 "status='unverified'")" = '"n": 1' ] || fail "a failed hint kept its /24 closed"
+# A delisted hub that answers is listed again. In the same run a /24 gets one
+# candidate of the two that are named in it.
+g2_offerer 0
+g2_sql "INSERT INTO hubs (ip,port,status,source,first_seen,last_seen,failures) VALUES
+  ('4.2.2.1',6346,'unverified','try_hubs',1,$g2_now,2);" >/dev/null
+g2_run_cron
+[ "$(g2_hub_row 4.2.2.1 "status='verified' AND failures=0")" = '"n": 1' ] || fail "a delisted hub that answers was not listed again"
+[ "$(g2_hub_row 4.2.3.1 "status='unverified'")" = '"n": 1' ] && [ "$(g2_hub_row 4.2.3.5 "1=1")" = '"n": 0' ] \
+  && [ "$(g2_hub_row 4.2.4.3 "status='unverified'")" = '"n": 1' ] || fail "a /24 did not get exactly one candidate"
+run="$(curl "${curl_opts[@]}" "${base}stats")"
+grep -Fq '"relisted":1,' <<<"$run" || fail "G2 stats after the relisting: $run"
+# A candidate that still waits keeps its /24 closed: 20 newer ones take every
+# place of the run, so 4.2.3.9 is not checked, and only 4.2.4.3 comes in.
+g2_offerer 0
+g2_sql "
+  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20)
+  INSERT INTO hubs (ip,port,status,source,first_seen,last_seen)
+    SELECT '6.8.'||i||'.1',6346,'unverified','try_hubs',1,$g2_now FROM n;
+  INSERT INTO hubs (ip,port,status,source,first_seen,last_seen) VALUES
+  ('4.2.3.9',6346,'unverified','try_hubs',1,$((g2_now - 7200))),
+  ('6.9.1.1',6346,'unverified','try_hubs',1,$((g2_now - 25 * 3600)));" >/dev/null
+g2_run_cron
+[ "$(g2_hub_row 4.2.3.9 "status='unverified' AND last_checked IS NULL")" = '"n": 1' ] || fail "the waiting candidate was checked"
+[ "$(g2_hub_row 4.2.3.1 "1=1")" = '"n": 0' ] || fail "a /24 got a second waiting candidate"
+[ "$(g2_hub_row 4.2.4.3 "status='unverified'")" = '"n": 1' ] || fail "a waiting candidate closed another /24"
+[ "$(g2_hub_row 6.9.1.1 "1=1")" = '"n": 0' ] || fail "a candidate waited past the age of a hint"
+# An address already here takes no room: with one place left, the next hint
+# gets it. 4.2.3.1 registered itself once and is dead, so no hint may queue it.
+# In the same run the history drops the hint that never answered for six
+# hours, and keeps the delisted hub.
+g2_offerer 149
+g2_sql "INSERT INTO hubs (ip,port,status,source,first_seen,last_seen,last_checked,failures) VALUES
+  ('4.2.3.1',7000,'dead','update',1,$((g2_now - 30 * 3600)),$((g2_now - 9 * 3600)),2),
+  ('6.6.1.1',6346,'dead','try_hubs',1,0,$((g2_now - 7 * 3600)),0),
+  ('6.6.2.1',6346,'dead','try_hubs',1,0,$((g2_now - 7 * 3600)),2);" >/dev/null
+g2_run_cron
+[ "$(g2_hub_row 4.2.3.1 "status='dead' AND source='update' AND port=7000")" = '"n": 1' ] || fail "a hint queued a hub that registers itself"
+[ "$(g2_hub_row 4.2.4.3 "status='unverified'")" = '"n": 1' ] || fail "a known address took the last place for a hint"
+[ "$(g2_hub_row 6.6.1.1 "1=1")" = '"n": 0' ] || fail "a hint that never answered outlived six hours"
+[ "$(g2_hub_row 6.6.2.1 "status='dead'")" = '"n": 1' ] || fail "a delisted hub left the history after six hours"
+# Nor may a hint touch a return that its owner has queued. 20 older returns
+# take every place of the run, so 4.2.3.1 is not checked and keeps its row.
+g2_offerer 0
+g2_sql "
+  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20)
+  INSERT INTO hubs (ip,port,status,source,first_seen,last_seen,last_checked,failures)
+    SELECT '6.7.'||i||'.1',6346,'dead','update',1,$((g2_now - 3600)),$((g2_now - 9 * 3600)),2 FROM n;
+  INSERT INTO hubs (ip,port,status,source,first_seen,last_seen,last_checked,failures) VALUES
+  ('4.2.3.1',7000,'dead','try_hubs',1,$((g2_now - 60)),$((g2_now - 9 * 3600)),2);" >/dev/null
+g2_run_cron
+[ "$(g2_hub_row 4.2.5.2 "status='alive_full'")" = '"n": 1' ] || fail "the naming hub was not checked"
+[ "$(g2_hub_row 4.2.3.1 "status='dead' AND port=7000 AND failures=2 AND last_checked=$((g2_now - 9 * 3600))")" = '"n": 1' ] \
+  || fail "a hint took over a queued return"
+g2_sql "DELETE FROM hubs;" >/dev/null
+# The owner comes first: its registration takes over a hint that waits,
+# however fresh, and one that failed a moment ago. (A registration in the
+# same second as the check needs a clock this script cannot hold: not covered.)
+g2_sql "INSERT INTO hubs (ip,port,status,source,first_seen,last_seen,last_checked,failures) VALUES
+  ('6.5.1.1',7000,'unverified','try_hubs',1,$(date +%s),NULL,0),
+  ('6.5.2.1',7000,'dead','try_hubs',1,0,$(date +%s),0);" >/dev/null
+g2_hub 6.5.1.1 ip:requeued
+g2_hub 6.5.2.1 ip:reregistered
+[ "$(g2_hub_row 6.5.1.1 "status='unverified' AND source='update' AND port=6346")" = '"n": 1' ] || fail "a registration lost to a waiting hint"
+[ "$(g2_hub_row 6.5.2.1 "source='update' AND port=6346 AND last_seen>last_checked")" = '"n": 1' ] || fail "a registration lost to a failed hint"
 
 # Both networks have run: the landing page shows a number for each. A G1 run
 # drops the cached page as a G2 run does.

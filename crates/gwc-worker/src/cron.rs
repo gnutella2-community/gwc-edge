@@ -3,7 +3,7 @@
 //! 2. handshake with up to 16 hubs, 5 at a time, then ping up to 2 caches;
 //!    then, with `ADVERTISE=on`, advertise this cache to at most one of them
 //!    whose reply showed it does not list this one (ADR-0021);
-//! 3. apply every result, store new `X-Try-Hubs` candidates, purge old
+//! 3. apply every result, store new `X-Try-Hubs` candidates (G2), purge old
 //!    `dead` rows, record the caches deleted after failed pings in
 //!    `dead_caches` and expire old records (ADR-0022) (one batch);
 //! 4. render the hostfile snapshot and the cron summary every run, and the
@@ -27,6 +27,8 @@ use gwc_core::verify::{
     self, CacheAction, Checked, HANDSHAKE_CONCURRENCY, HANDSHAKES_PER_RUN, HubAction, LEAK_WAIT_MS,
     LeakReport, Ledger, SLOT_WAIT_MS,
 };
+use std::collections::HashSet;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
 use worker::{D1Database, Date, Delay, Env, Result, console_error, console_log};
 
@@ -69,6 +71,16 @@ fn log_misconfigured_g1() {
     );
 }
 
+/// A run's counters, with the two settings it reports.
+fn new_run(config: Option<&Config>, g1: bool) -> CronRun {
+    let advertise = !g1 && config.is_some_and(|c| c.advertise);
+    CronRun {
+        test_dial: config.is_some_and(|c| c.test_dial.is_some()),
+        advertise: if advertise { "on" } else { "off" }.to_owned(),
+        ..CronRun::default()
+    }
+}
+
 /// Run one network's verifier with its own ledger, snapshots and counters.
 pub async fn run(env: &Env, g1: bool) -> Result<()> {
     let started_ms = Date::now().as_millis();
@@ -80,17 +92,9 @@ pub async fn run(env: &Env, g1: bool) -> Result<()> {
     }
     let db = store::pool(env, g1)?;
     let mut ledger = Ledger::new(TAIL);
-    let mut run = CronRun {
-        test_dial: config.as_ref().is_ok_and(|c| c.test_dial.is_some()),
-        advertise: if !g1 && config.as_ref().is_ok_and(|c| c.advertise) {
-            "on"
-        } else {
-            "off"
-        }
-        .to_owned(),
-        ..CronRun::default()
-    };
+    let mut run = new_run(config.as_ref().ok(), g1);
     let mut leaks = Vec::new();
+    let mut named = HashSet::new();
 
     // Verification needs a valid configuration (TEST_DIAL above all). It
     // never stops the snapshots: a D1 error here is logged, and the run goes
@@ -99,8 +103,16 @@ pub async fn run(env: &Env, g1: bool) -> Result<()> {
         ledger.spend(store::QUEUE_STATEMENTS);
         let applied = match store::cron_queue(&db, now, g1).await {
             Ok(queue) => {
-                let (writes, candidate) =
-                    verify(&queue, now, config, &mut ledger, &mut run, &mut leaks).await;
+                let (writes, candidate) = verify(
+                    &queue,
+                    now,
+                    config,
+                    &mut ledger,
+                    &mut run,
+                    &mut leaks,
+                    &mut named,
+                )
+                .await;
                 // The run's last outbound request, before the results batch,
                 // so its counters reach the stored `cron` document.
                 if let Some(candidate) = candidate {
@@ -124,6 +136,7 @@ pub async fn run(env: &Env, g1: bool) -> Result<()> {
         match applied {
             Ok(removed) => {
                 run.candidates_added = removed.candidates_added as u64;
+                run.candidates_delisted = removed.candidates_delisted as u64;
                 run.purged = removed.purged as u64;
                 run.evicted = removed.evicted as u64;
             }
@@ -179,7 +192,7 @@ pub async fn run(env: &Env, g1: bool) -> Result<()> {
         crate::pages::purge(config, g1).await;
     }
 
-    log_run(&snap, now, &summary, hourly.is_some(), g1);
+    log_run(&snap, now, &summary, hourly.is_some(), g1, &named);
     report_leaks(leaks, g1).await;
     Ok(())
 }
@@ -235,7 +248,7 @@ struct Candidate {
 
 /// Check the picked hubs and ping the due caches; decide every write. Also
 /// returns the first pinged cache, in queue order, that qualifies for the
-/// advertisement.
+/// advertisement. Every address the hubs named goes into `named`, for the log.
 async fn verify(
     queue: &store::CronQueue,
     now: u64,
@@ -243,6 +256,7 @@ async fn verify(
     ledger: &mut Ledger,
     run: &mut CronRun,
     leaks: &mut Vec<dial::PendingClose>,
+    named: &mut HashSet<Ipv4Addr>,
 ) -> (CronWrites, Option<Candidate>) {
     let mut writes = CronWrites::default();
     // Room under the live cap. A `dead` hub that passes its check becomes
@@ -254,17 +268,17 @@ async fn verify(
     } else {
         MAX_HUBS
     };
-    let mut room = cap.saturating_sub(queue.hubs_live);
-    let (mut offered, returning) =
+    let room = cap.saturating_sub(queue.hubs_live);
+    let (offered, returning) =
         check_hubs(queue, room, config, ledger, run, leaks, &mut writes).await;
-    room = room.saturating_sub(returning);
-    // A candidate that failed in this run is not offered back in the same run.
-    offered.retain(|(a, _)| !writes.deletes.contains(&a.ip().to_string()));
-    let room = MAX_UNVERIFIED
-        .saturating_sub(queue.hubs_unverified)
-        .min(room);
-    writes.candidates =
-        verify::candidates(offered, now, usize::try_from(room).unwrap_or(usize::MAX));
+    named.extend(offered.iter().flatten().map(|(a, _)| *a.ip()));
+    // G1 only counts the addresses it is given, for now (ADR-0034).
+    if !queue.g1 {
+        writes.candidates_room = MAX_UNVERIFIED
+            .saturating_sub(queue.hubs_unverified)
+            .min(room.saturating_sub(returning));
+        writes.candidates = verify::candidates(offered, now);
+    }
     // After the handshakes, so their sockets are closed: 6 connections at most.
     let mut candidate = None;
     for cache in &queue.caches {
@@ -283,7 +297,7 @@ async fn verify(
 /// completes, so it shrinks the waves meanwhile; with no slot left after
 /// [`SLOT_WAIT_MS`], the rest wait for the next run (ADR-0020). Returning
 /// (`dead`) hubs are picked only up to `room`.
-/// Returns the `X-Try-Hubs` entries offered by hubs that passed, and how many
+/// Returns the addresses named by each host that passed, and how many
 /// returning hubs were picked.
 async fn check_hubs(
     queue: &store::CronQueue,
@@ -293,7 +307,7 @@ async fn check_hubs(
     run: &mut CronRun,
     leaks: &mut Vec<dial::PendingClose>,
     writes: &mut CronWrites,
-) -> (Vec<(std::net::SocketAddrV4, Option<u64>)>, u64) {
+) -> (Vec<Vec<(SocketAddrV4, Option<u64>)>>, u64) {
     let mut queues = queue.hubs.clone();
     queues[2].truncate(usize::try_from(room).unwrap_or(usize::MAX));
     let picked = verify::pick_for(queues, HANDSHAKES_PER_RUN, queue.g1);
@@ -351,20 +365,12 @@ async fn check_hubs(
             },
             verdict,
         );
-        match verdict {
-            Verdict::Verified => run.verified += 1,
-            Verdict::AliveFull => run.alive_full += 1,
-            Verdict::Dead => run.dead += 1,
-        }
+        count_verdict(run, class, &hub, verdict);
         // Only a hub's reply vouches for the hubs it names (ADR-0012).
         let named = exchange
             .as_ref()
-            .filter(|_| !queue.g1)
-            .map(Exchange::try_hubs)
+            .map(|e| e.named_hosts(queue.g1))
             .unwrap_or_default();
-        if verdict != Verdict::Dead {
-            offered.extend(named.iter().copied());
-        }
         log_hub(
             config,
             queue.g1,
@@ -375,6 +381,9 @@ async fn check_hubs(
             &action,
             named.len(),
         );
+        if verdict != Verdict::Dead {
+            offered.push(named);
+        }
         match action {
             HubAction::Set {
                 status,
@@ -387,13 +396,25 @@ async fn check_hubs(
                 failures,
                 seen,
             }),
-            HubAction::Delete => {
+            HubAction::FailedHint => {
                 run.deleted += 1;
-                writes.deletes.push(hub.ip);
+                writes.failed_hints.push(hub.ip);
             }
         }
     }
     (offered, returning)
+}
+
+fn count_verdict(run: &mut CronRun, class: verify::Class, hub: &QueuedHub, verdict: Verdict) {
+    match verdict {
+        Verdict::Verified => run.verified += 1,
+        Verdict::AliveFull => run.alive_full += 1,
+        Verdict::Dead => run.dead += 1,
+    }
+    // Only a delisted hub comes back as a candidate with failures.
+    if verdict != Verdict::Dead && class == verify::Class::Candidate && hub.failures > 0 {
+        run.relisted += 1;
+    }
 }
 
 /// Ping one cache, unless the budget is spent. A `TEST_DIAL` block counts
@@ -638,7 +659,7 @@ fn log_hub(
     };
     let action = match action {
         HubAction::Set { status, .. } => *status,
-        HubAction::Delete => "deleted",
+        HubAction::FailedHint => "dead",
     };
     console_log!(
         "{}",
@@ -649,6 +670,7 @@ fn log_hub(
             "port": hub.port,
             "class": class.as_str(),
             "was": hub.status,
+            "failures": hub.failures,
             "result": result,
             "now": action,
             "try_hubs": named,
@@ -691,8 +713,16 @@ async fn render_hourly(db: &D1Database, now: u64) -> Result<String> {
         .map_err(|e| worker::Error::RustError(e.to_string()))
 }
 
-/// One line per run.
-fn log_run(snap: &Snapshot, now: u64, summary: &CronSummary, stats_rendered: bool, g1: bool) {
+/// One line per run. `named` holds the addresses the hosts checked in this run
+/// named; the line says how many, and how many of them are listed.
+fn log_run(
+    snap: &Snapshot,
+    now: u64,
+    summary: &CronSummary,
+    stats_rendered: bool,
+    g1: bool,
+    named: &HashSet<Ipv4Addr>,
+) {
     let r = &summary.run;
     let line = serde_json::json!({
         "kind": crate::cron_kind(g1),
@@ -702,7 +732,11 @@ fn log_run(snap: &Snapshot, now: u64, summary: &CronSummary, stats_rendered: boo
         "alive_full": r.alive_full,
         "dead": r.dead,
         "deleted": r.deleted,
+        "named": named.len(),
+        "named_listed": snap.hubs.iter().filter(|h| named.contains(h.addr.ip())).count(),
         "candidates_added": r.candidates_added,
+        "candidates_delisted": r.candidates_delisted,
+        "relisted": r.relisted,
         "purged": r.purged,
         "evicted": r.evicted,
         "caches_pinged": r.caches_pinged,

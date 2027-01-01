@@ -198,12 +198,17 @@ every deploy.
 - **Only the cron changes a hub's status to listed or `dead`, writes
   `last_checked`, or resets `failures`**; no request deletes a row
   (ADR-0012).
+- **An address that is not listed and that only other hubs name is checked at
+  most once in 6 hours,** however often it is named, and a /24 has at most one
+  such address waiting (`verify::HINT_RETRY`, ADR-0034). On G1 such
+  addresses are only counted.
 - **A request never contacts a hub or a submitted cache.** Verification runs
   only in the cron. The request path calls nothing beyond D1, the Rate
   Limiting binding and the Cache API (ADR-0013).
 - **Keep the admission and reply guards:** a hub registers only from its own
   address (`CF-Connecting-IP` equals `ip=`), an update for a hub row seen
-  less than 30 minutes ago writes nothing (`update::COALESCE`), and a reply
+  less than 30 minutes ago writes nothing (`update::COALESCE`; a hint still
+  waiting for its check is the exception, ADR-0034), and a reply
   lists at most one hub per /24 and four per /16 (ADR-0010, ADR-0011,
   `docs/protocol.md`).
 - **Rate limiting fails open** (ADR-0005): a binding that is missing or

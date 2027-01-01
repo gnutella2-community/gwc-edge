@@ -3,14 +3,16 @@
 //!
 //! - A hub is listed only after a handshake (ADR-0011). A check always sets
 //!   `last_checked`; only a successful one resets `failures` or moves
-//!   `last_seen`.
-//! - `dead` rows hold no slot in the 500-hub cap. They are checked again only
-//!   after their owner registers again, and no sooner than [`backoff`] allows,
-//!   so a host that keeps failing costs about one write and one handshake a day.
+//!   `last_seen` forward. A failed hint's `last_seen` becomes 0 (ADR-0034).
+//! - `dead` rows hold no slot in the 500-hub cap. They are checked again after
+//!   their owner registers again, no sooner than [`backoff`] allows, so a host
+//!   that keeps failing costs about one write and one handshake a day.
+//! - An address that is not listed and that only other hubs name is checked at
+//!   most once per [`HINT_RETRY`], however often they name it (ADR-0034).
 //! - Everything per run is bounded by counts, not time: the Workers runtime
 //!   cannot measure CPU from inside, and `Date.now()` stands still between I/O.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::net::SocketAddrV4;
 
 use crate::handshake::Verdict;
@@ -148,8 +150,12 @@ pub const CACHE_RETRY: u64 = 3600;
 /// `X-Try-Hubs` entries older than this are not taken.
 pub const CANDIDATE_MAX_AGE: u64 = 24 * 3600;
 
-/// How far in the future an `X-Try-Hubs` timestamp may be.
-pub const CANDIDATE_SKEW: u64 = 300;
+/// How long a hint (an address named by a listed hub) that failed its check
+/// is left alone, however often it is named again (ADR-0034).
+pub const HINT_RETRY: u64 = 6 * 3600;
+
+/// Most hints taken from one hub's reply: what Shareaza sends by default.
+pub const HINTS_PER_HUB: usize = 15;
 
 /// Subrequests a run allows itself, of the 50 the Free plan gives: every
 /// socket, fetch and D1 statement counts one.
@@ -262,8 +268,10 @@ pub enum HubAction {
         /// A successful check: `last_seen = now`.
         seen: bool,
     },
-    /// A failed `X-Try-Hubs` candidate (ADR-0006).
-    Delete,
+    /// A failed `X-Try-Hubs` candidate: `dead`, so that [`HINT_RETRY`] can
+    /// be told, with `last_seen = 0` and `failures` unchanged: the owner of an
+    /// address that was never listed can register at once (ADR-0034).
+    FailedHint,
 }
 
 /// Apply a check's verdict to a hub row.
@@ -282,7 +290,7 @@ pub fn after_check(row: &Checked<'_>, verdict: Verdict) -> HubAction {
     match (verdict, row.status) {
         (Verdict::Verified, _) => ok("verified"),
         (Verdict::AliveFull, _) => ok("alive_full"),
-        (Verdict::Dead, "unverified") if row.source == "try_hubs" => HubAction::Delete,
+        (Verdict::Dead, "unverified") if row.source == "try_hubs" => HubAction::FailedHint,
         (Verdict::Dead, "verified") if row.failures + 1 < SERVABLE_FAILURES => failed("verified"),
         (Verdict::Dead, "alive_full") if row.failures + 1 < SERVABLE_FAILURES => {
             failed("alive_full")
@@ -291,31 +299,38 @@ pub fn after_check(row: &Checked<'_>, verdict: Verdict) -> HubAction {
     }
 }
 
-/// `X-Try-Hubs` entries worth storing as candidates, with the `last_seen`
-/// each gets: one per address (the newest), none older than
-/// [`CANDIDATE_MAX_AGE`], newest first, at most `room`. A timestamp in the
-/// future beyond [`CANDIDATE_SKEW`], or none, counts as now.
+/// Hints that may be stored as candidates, in the order in which they may take
+/// the room there is, with the `last_seen` each gets.
+///
+/// `named` holds one list per hub that answered as one. From each list, at
+/// most [`HINTS_PER_HUB`] entries are taken, newest first, none older than
+/// [`CANDIDATE_MAX_AGE`]. A missing time counts as now, and so does one in the
+/// future. The hubs take turns, so one hub cannot fill the room alone; an address
+/// named twice counts once, for the first turn that reaches it.
 #[must_use]
 pub fn candidates(
-    entries: impl IntoIterator<Item = (SocketAddrV4, Option<u64>)>,
+    named: impl IntoIterator<Item = Vec<(SocketAddrV4, Option<u64>)>>,
     now: u64,
-    room: usize,
 ) -> Vec<(SocketAddrV4, u64)> {
-    let mut newest: HashMap<std::net::Ipv4Addr, (SocketAddrV4, u64)> = HashMap::new();
-    for (addr, at) in entries {
-        let at = at.filter(|&t| t <= now + CANDIDATE_SKEW).unwrap_or(now);
-        if now.saturating_sub(at) > CANDIDATE_MAX_AGE {
-            continue;
-        }
-        let e = newest.entry(*addr.ip()).or_insert((addr, at));
-        if at > e.1 {
-            *e = (addr, at);
-        }
-    }
-    let mut out: Vec<_> = newest.into_values().collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    out.truncate(room);
-    out
+    let lists: Vec<Vec<(SocketAddrV4, u64)>> = named
+        .into_iter()
+        .map(|entries| {
+            let mut list: Vec<_> = entries
+                .into_iter()
+                .map(|(addr, at)| (addr, at.unwrap_or(now).min(now)))
+                .filter(|(_, at)| now.saturating_sub(*at) <= CANDIDATE_MAX_AGE)
+                .collect();
+            list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            list.truncate(HINTS_PER_HUB);
+            list
+        })
+        .collect();
+    let mut taken = HashSet::new();
+    (0..HINTS_PER_HUB)
+        .flat_map(|turn| lists.iter().filter_map(move |list| list.get(turn)))
+        .filter(|(addr, _)| taken.insert(*addr.ip()))
+        .copied()
+        .collect()
 }
 
 /// What a ping does to a cache row. `last_checked = now` in every case.
@@ -550,11 +565,14 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_candidate_is_deleted_and_a_failed_registration_is_dead() {
-        assert_eq!(
-            after_check(&row("unverified", "try_hubs", 0), Verdict::Dead),
-            HubAction::Delete
-        );
+    fn a_failed_hint_is_remembered_and_a_failed_registration_is_dead() {
+        for failures in [0, 2] {
+            assert_eq!(
+                after_check(&row("unverified", "try_hubs", failures), Verdict::Dead),
+                HubAction::FailedHint,
+                "never listed, or delisted and named again"
+            );
+        }
         for source in ["update", "seed"] {
             assert_eq!(
                 after_check(&row("unverified", source, 0), Verdict::Dead),
@@ -603,43 +621,38 @@ mod tests {
     }
 
     #[test]
-    fn candidates_are_fresh_unique_newest_first_and_bounded() {
-        let got = candidates(
-            [
-                (a("8.8.4.4:6346"), Some(NOW - 600)),
-                (a("8.8.4.4:6347"), Some(NOW - 60)), // same IP, newer
-                (a("9.9.9.9:6346"), Some(NOW - CANDIDATE_MAX_AGE - 1)), // stale
-                (a("1.1.1.1:6346"), None),           // no time: now
-                (a("1.0.0.1:6346"), Some(NOW + 3_600)), // far future: now
-                (a("4.2.2.2:6346"), Some(NOW - 3_600)),
-            ],
-            NOW,
-            10,
-        );
-        assert_eq!(
-            got,
-            [
-                (a("1.0.0.1:6346"), NOW),
-                (a("1.1.1.1:6346"), NOW),
-                (a("8.8.4.4:6347"), NOW - 60),
-                (a("4.2.2.2:6346"), NOW - 3_600),
-            ]
-        );
-        assert_eq!(candidates([(a("8.8.4.4:6346"), None)], NOW, 0), []);
-        assert_eq!(
-            candidates([(a("8.8.4.4:6346"), Some(NOW + CANDIDATE_SKEW))], NOW, 1),
-            [(a("8.8.4.4:6346"), NOW + CANDIDATE_SKEW)]
-        );
+    fn candidates_are_fresh_unique_and_newest_first() {
+        let named = vec![
+            (a("8.8.4.4:6346"), Some(NOW - 600)),
+            (a("8.8.4.4:6347"), Some(NOW - 60)), // same IP, newer
+            (a("9.9.9.9:6346"), Some(NOW - CANDIDATE_MAX_AGE - 1)), // stale
+            (a("1.1.1.1:6346"), None),           // no time: now
+            (a("1.0.0.1:6346"), Some(NOW + 60)), // in the future: now
+            (a("4.2.2.2:6346"), Some(NOW - 3_600)),
+        ];
+        let want = [
+            (a("1.0.0.1:6346"), NOW),
+            (a("1.1.1.1:6346"), NOW),
+            (a("8.8.4.4:6347"), NOW - 60),
+            (a("4.2.2.2:6346"), NOW - 3_600),
+        ];
+        assert_eq!(candidates([named], NOW), want);
     }
 
     #[test]
-    fn candidates_beyond_the_room_left_are_dropped_oldest_first() {
-        let offered = [
-            (a("8.8.4.4:6346"), Some(NOW - 900)),
-            (a("9.9.9.9:6346"), Some(NOW - 60)),
-            (a("1.1.1.1:6346"), Some(NOW - 600)),
+    fn hubs_take_turns_so_one_cannot_fill_the_room() {
+        // The first hub names 50 addresses, all seen now; the second names
+        // two, seen an hour ago, one of which the first named too.
+        let flood: Vec<_> = (1..=50)
+            .map(|i| (a(&format!("9.9.{i}.1:6346")), None))
+            .collect();
+        let honest = vec![
+            (a("8.8.4.4:6346"), Some(NOW - 3_600)),
+            (a("9.9.1.1:6346"), Some(NOW - 3_700)),
         ];
-        assert_eq!(candidates(offered, NOW, 1), [(a("9.9.9.9:6346"), NOW - 60)]);
+        let got = candidates([flood, honest], NOW);
+        assert_eq!(got[1], (a("8.8.4.4:6346"), NOW - 3_600), "{got:?}");
+        assert_eq!(got.len(), 16, "15 of the 50, and one more");
     }
 
     #[test]

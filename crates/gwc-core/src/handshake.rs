@@ -124,10 +124,13 @@ impl Exchange {
         }
     }
 
-    /// The `X-Try-Hubs` entries of the reply, if there was one.
+    /// The hosts the reply names on the selected network, if there was one:
+    /// `X-Try-Hubs` on G2, `X-Try-Ultrapeers` on G1. Each network reads only
+    /// its own header: `GnucDNA` can send both in one reply.
     #[must_use]
-    pub fn try_hubs(&self) -> Vec<(SocketAddrV4, Option<u64>)> {
+    pub fn named_hosts(&self, g1: bool) -> Vec<(SocketAddrV4, Option<u64>)> {
         match self {
+            Exchange::Reply(r) if g1 => r.try_ultrapeers(),
             Exchange::Reply(r) => r.try_hubs(),
             _ => Vec::new(),
         }
@@ -348,9 +351,21 @@ impl Reply {
     /// entries Shareaza itself never writes.
     #[must_use]
     pub fn try_hubs(&self) -> Vec<(SocketAddrV4, Option<u64>)> {
+        self.entries("x-try-hubs")
+    }
+
+    /// Ultrapeers offered in `X-Try-Ultrapeers`, read like [`Self::try_hubs`].
+    /// Most G1 clients write `ip:port` joined by `,`, with no time; Envy and
+    /// Shareaza can add the time. IPv6 entries (gtk-gnutella) are skipped.
+    #[must_use]
+    pub fn try_ultrapeers(&self) -> Vec<(SocketAddrV4, Option<u64>)> {
+        self.entries("x-try-ultrapeers")
+    }
+
+    fn entries(&self, header: &str) -> Vec<(SocketAddrV4, Option<u64>)> {
         self.headers
             .iter()
-            .filter(|(n, _)| n == "x-try-hubs")
+            .filter(|(n, _)| n == header)
             .flat_map(|(_, v)| v.split(','))
             .filter_map(try_hub_entry)
             .take(MAX_TRY_HUBS)
@@ -502,9 +517,12 @@ mod tests {
             Exchange::Invalid,
         ] {
             assert_eq!(failed.verdict(), Verdict::Dead, "{failed:?}");
-            assert_eq!(failed.try_hubs(), []);
+            assert_eq!(failed.named_hosts(false), []);
+            assert_eq!(failed.named_hosts(true), []);
         }
-        assert_eq!(Exchange::Reply(done(SHAREAZA_503_FULL)).try_hubs().len(), 2);
+        let full = Exchange::Reply(done(SHAREAZA_503_FULL));
+        assert_eq!(full.named_hosts(false).len(), 2);
+        assert_eq!(full.named_hosts(true), []);
     }
 
     #[test]
@@ -724,6 +742,34 @@ mod tests {
         assert_eq!(parse_time("2026-10-23T08:30:00:00Z"), None);
         assert_eq!(parse_time("2026-10-23T24:00Z"), None);
         assert_eq!(parse_time("2026-10-23 08:30Z"), None);
+    }
+
+    #[test]
+    fn each_network_reads_only_its_own_header() {
+        // `GnucDNA` names G2 hubs beside ultrapeers; gtk-gnutella may add
+        // IPv6 ones, and Envy a time.
+        let reply = Exchange::Reply(done(
+            "GNUTELLA/0.6 200 OK\r\n\
+             X-Try-Ultrapeers: 9.9.9.9:6346,[2001:db8::1]:6346, 1.0.0.1:6347 2026-10-23T08:30Z\r\n\
+             X-Try-Hubs: 8.8.4.4:6346 2026-10-23T08:30Z\r\n\r\n",
+        ));
+        assert_eq!(
+            reply.named_hosts(true),
+            [
+                (SocketAddrV4::new(Ipv4Addr::new(9, 9, 9, 9), 6346), None),
+                (
+                    SocketAddrV4::new(Ipv4Addr::new(1, 0, 0, 1), 6347),
+                    Some(1_792_744_200)
+                ),
+            ]
+        );
+        assert_eq!(
+            reply.named_hosts(false),
+            [(
+                SocketAddrV4::new(Ipv4Addr::new(8, 8, 4, 4), 6346),
+                Some(1_792_744_200)
+            )]
+        );
     }
 
     #[test]

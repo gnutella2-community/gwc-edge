@@ -351,8 +351,13 @@ No line carries the requester's address.
 - `{"level":"warn","event":"rate_limiter_unavailable",…}`: the Rate Limiting binding failed and is skipped (fail-open): it refuses nothing, though on G1 the other binding can still refuse the update. Logged once per binding and isolate, naming the binding (`GET_LIMITER`, `UPDATE_LIMITER` or, on G1, `G1_GROUP_LIMITER`), so it does not say how long the failure lasted: count the request lines with `rate_limit: "unavailable"` for that.
 - `{"kind":"cron",…}`: one per cron run (ADR-0012). Fields:
   `picked` (hubs picked for a handshake), `verified`, `alive_full`, `dead` (verdicts),
-  `deleted` (failed `X-Try-Hubs` candidates), `candidates_added`, `purged`
-  and `evicted` (`dead` rows removed), `caches_pinged`, `caches_verified`,
+  `deleted` (failed `X-Try-Hubs` candidates; kept as `dead` since ADR-0034,
+  the name is older), `named` (different addresses named by the hubs that
+  answered as hubs; on G1 they are only counted) and `named_listed` (those
+  among them that are listed), `candidates_added`, `candidates_delisted` (of
+  those, hubs that had been listed before) and `relisted` (such hubs that
+  passed their check), `purged` and `evicted` (`dead` rows removed; `purged`
+  includes candidates never checked within 24 h), `caches_pinged`, `caches_verified`,
   `caches_failed`, `skipped_budget` (picked but not dialled), `leaked_sockets`
   (sockets whose close timed out, usually because their connection never
   opened; each shrinks the run's concurrency until its close succeeds,
@@ -369,11 +374,12 @@ No line carries the requester's address.
   failed as a D1 error (`d1_error` line, statement `stamp_advertised`), or
   `TEST_DIAL` blocked its host; apart from `skipped_budget`).
 - `{"kind":"cron_hub",…}`: one per hub checked: `ip`, `port`, `class` (`new`,
-  `recheck`, `returning`, `candidate`), `was` (status before), `result` (the
-  reply's status code, or `unreachable`, `timeout`, `closed`, `invalid`,
-  `blocked`), `now` (status after, or `deleted`), `try_hubs` (entries
-  offered). `ip` is set only for a listing (a hub that was or is now listed,
-  an `X-Try-Hubs` candidate, a seed); for a self-registration that never
+  `recheck`, `returning`, `candidate`), `was` (status before), `failures`
+  (before this check; above 0 on a `candidate` that had been listed), `result`
+  (the reply's status code, or `unreachable`, `timeout`, `closed`, `invalid`,
+  `blocked`), `now` (status after), `try_hubs` (entries offered, in
+  `X-Try-Ultrapeers` on G1). `ip` is set only for a listing (a hub that was or
+  is now listed, an `X-Try-Hubs` candidate, a seed); for a self-registration that never
   passed a check it is `null`, since that address is only a requester's.
   On G1 the line reports the verdict the run proposed, written before the
   guarded update. The update applies only to a row that still holds an active
@@ -431,10 +437,10 @@ included, drops the names again.
 |---|---|
 | `hubs.served` | Hubs a hostfile could list at the last cron run: `verified` and `alive_full` hubs seen within the 2 h listing window, before a reply's count limit and its /24 and /16 limits. |
 | `hubs.verified`, `alive_full` | Servable hubs seen within the 2 h listing window, at the last cron run. |
-| `hubs.unverified`, `dead` | All hubs with that status, whatever their age. |
+| `hubs.unverified`, `dead` | All hubs with that status, whatever their age. `dead` includes the `X-Try-Hubs` candidates that failed in the last 6 h (ADR-0034), so it is higher than before that record. |
 | `hubs.total` | Every row in `hubs`, expired ones included. |
 | `caches.*` | Rows in `caches` by status. |
-| `cron` | The last cron run: `last_run_at` and `last_run_ms`, then the fields of the `cron` log line (ADR-0012) except `ms` (here `last_run_ms`), `hubs_served`, `caches` and `stats_rendered`; they include the ADR-0021 fields `advertise`, `caches_advertised`, `adverts_ok`, `adverts_warned`, `adverts_failed` and `advert_skipped`. `test_dial: true` means an integration-test configuration. |
+| `cron` | The last cron run: `last_run_at` and `last_run_ms`, then the fields of the `cron` log line (ADR-0012) except `ms` (here `last_run_ms`), `named`, `named_listed`, `hubs_served`, `caches` and `stats_rendered`; they include the ADR-0021 fields `advertise`, `caches_advertised`, `adverts_ok`, `adverts_warned`, `adverts_failed` and `advert_skipped`. `test_dial: true` means an integration-test configuration. |
 | `requests` | The last 24 h, estimated from 1-in-8 sampling (`sample_rate`). |
 | `health.d1_errors_24h` | D1 calls that failed. |
 | `health.degraded_responses_24h` | Replies that were not the full reply: a D1 failure, a copy remembered after one, a configuration or internal error. |

@@ -21,7 +21,7 @@
 //! | base + 13 | base + 11's reply with a Skulls pong |
 //! | base + 14 | base + 11's replies with a `Content-Length` (the advertisement's body with no line end, so the length decides it), then the connection held open for 20 s |
 //! | base + 15 | base + 11's reply with no `Content-Length`, then the connection held open for 20 s |
-//! | base + 16 | a full hub like base + 1 that offers two fresh candidates (`4.2.3.1`, then the older `4.2.3.3`); on G1, a 503 that names its role (`alive_full`) |
+//! | base + 16 | a full hub like base + 1 that offers three fresh candidates (`4.2.3.1`, then the older `4.2.4.3`, then `4.2.3.5`, older still and in the first one's /24); on G1, a 503 that names its role (`alive_full`) |
 //!
 //! base + 4 is left closed, for a connection that is refused.
 
@@ -35,7 +35,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const FRESH_CANDIDATE: &str = "4.2.3.1:6346";
 
 /// The second fresh candidate of the hub at base + 16, older than the first.
-const FRESH_CANDIDATE_OLDER: &str = "4.2.3.3:6346";
+const FRESH_CANDIDATE_OLDER: &str = "4.2.4.3:6346";
+
+/// Its third, older still, in the /24 of the first.
+const FRESH_CANDIDATE_SAME_24: &str = "4.2.3.5:6346";
 
 /// What a port answers with, given the request's header block.
 type Behaviour = fn(&[u8]) -> Vec<u8>;
@@ -61,7 +64,7 @@ fn main() {
         (13, |r| advertised(r, "Skulls 0.3.6", false, false)),
         (14, |r| advertised(r, "fake-cache 1.0", false, true)),
         (15, |r| advertised(r, "fake-cache 1.0", false, false)),
-        (16, hub_full_two_fresh),
+        (16, hub_full_more_fresh),
     ];
     let mut threads = Vec::new();
     for (offset, reply) in behaviours {
@@ -121,14 +124,14 @@ fn hub_full(request: &[u8]) -> Vec<u8> {
     full_hub_offering(request, false)
 }
 
-/// `hub_full`, with a second fresh candidate ten minutes old.
-fn hub_full_two_fresh(request: &[u8]) -> Vec<u8> {
+/// `hub_full`, with two more fresh candidates, ten and fifteen minutes old.
+fn hub_full_more_fresh(request: &[u8]) -> Vec<u8> {
     full_hub_offering(request, true)
 }
 
-fn full_hub_offering(request: &[u8], two_fresh: bool) -> Vec<u8> {
+fn full_hub_offering(request: &[u8], more_fresh: bool) -> Vec<u8> {
     if String::from_utf8_lossy(request).contains("Accept: application/x-gnutella-packets\r\n") {
-        return if two_fresh {
+        return if more_fresh {
             b"GNUTELLA/0.6 503 Maximum connections reached\r\nX-Ultrapeer: True\r\n\r\n".to_vec()
         } else {
             // WireShare's refusal of a leaf: a reason, and no role.
@@ -138,8 +141,12 @@ fn full_hub_offering(request: &[u8], two_fresh: bool) -> Vec<u8> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let older = if two_fresh {
-        format!("{FRESH_CANDIDATE_OLDER} {},", minute(now - 600))
+    let older = if more_fresh {
+        format!(
+            "{FRESH_CANDIDATE_OLDER} {},{FRESH_CANDIDATE_SAME_24} {},",
+            minute(now - 600),
+            minute(now - 900)
+        )
     } else {
         String::new()
     };

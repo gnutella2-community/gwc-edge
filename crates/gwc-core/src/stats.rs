@@ -134,11 +134,19 @@ pub struct CronRun {
     /// The verification's D1 work failed (logged as `d1_error`); its results
     /// were not stored, though its `cron_hub` lines were logged.
     pub verification_failed: bool,
-    /// Failed `X-Try-Hubs` candidates deleted.
+    /// Failed `X-Try-Hubs` candidates. The name is older than ADR-0034, which
+    /// keeps them as `dead` for a while instead of deleting them.
     pub deleted: u64,
-    /// New `X-Try-Hubs` candidates stored.
+    /// `X-Try-Hubs` candidates stored, `candidates_delisted` included.
     pub candidates_added: u64,
-    /// `dead` rows deleted: silent for 48 h, or beyond the dead-row cap.
+    /// Of those, hubs that were listed before, went `dead` and were named
+    /// again (ADR-0034).
+    pub candidates_delisted: u64,
+    /// Such hubs that passed their check.
+    pub relisted: u64,
+    /// `dead` rows deleted: silent for 48 h, a hint that failed 6 h ago, or
+    /// beyond the dead-row cap. `purged` includes candidates never checked
+    /// within 24 h.
     pub purged: u64,
     pub evicted: u64,
     /// Cache pings, and how they ended.

@@ -738,12 +738,14 @@ pub async fn refresh_hub(db: &D1Database, claim: &HubClaim, now: u64) -> Result<
 /// Status and failures stay: only a handshake revives it (ADR-0012). The
 /// source becomes `update` (ADR-0016): the row now stands for a
 /// registration, so a failed check keeps its address out of the logs.
-/// Writes 1 row.
+/// `last_seen` is at least a second past the last check, or a registration in
+/// the same second as a failed check would not be queued. Writes 1 row.
 pub async fn reregister_hub(db: &D1Database, claim: &HubClaim, now: u64) -> Result<()> {
     let ip = claim.addr.ip().to_string();
     db.prepare(
         "UPDATE hubs SET port = ?2, source = 'update', vendor = ?3, version = ?4, leaves = ?5, \
-         max_leaves = ?6, up_since = ?7, last_seen = ?8 WHERE ip = ?1 AND status = 'dead'",
+         max_leaves = ?6, up_since = ?7, last_seen = max(?8, COALESCE(last_checked, 0) + 1) \
+         WHERE ip = ?1 AND status = 'dead'",
     )
     .bind(&hub_values(&ip, claim, now))?
     .run()
@@ -957,7 +959,8 @@ fn queue_sql(g1: bool) -> (String, String) {
 /// (see ADR-0028 for its read and write estimates).
 ///
 /// A whole G2 run, at full occupancy (500 live and 1,000 dead hubs), scans
-/// `hubs` 11 to 13 times: these four, the purge, the eviction (count and
+/// `hubs` 11 to 13 times, and once more when it stores hints (ADR-0034, at most
+/// 355,000 rows a day): these four, the purge, the eviction (count and
 /// ordered scan), the live snapshot, the status counts and two reconciles,
 /// plus the purge and eviction deletes if SQLite scans for them. That is
 /// 16,500 to 19,500 rows a run, 2.4 to 2.8 million a day of the 5 million
@@ -1074,10 +1077,13 @@ pub struct CachePing {
 #[derive(Default)]
 pub struct CronWrites {
     pub verdicts: Vec<HubVerdict>,
-    /// Failed `X-Try-Hubs` candidates.
-    pub deletes: Vec<String>,
-    /// New candidates and the `last_seen` each gets.
+    /// Failed `X-Try-Hubs` candidates, kept as `dead` (ADR-0034).
+    pub failed_hints: Vec<String>,
+    /// Hints, in the order they may take the room, and the `last_seen` each
+    /// gets.
     pub candidates: Vec<(std::net::SocketAddrV4, u64)>,
+    /// Most of them that may become candidates.
+    pub candidates_room: u64,
     pub caches: Vec<CachePing>,
 }
 
@@ -1087,9 +1093,11 @@ pub struct Removed {
     pub purged: usize,
     pub evicted: usize,
     pub candidates_added: usize,
+    /// Of those, hubs that had been listed (ADR-0034).
+    pub candidates_delisted: usize,
 }
 
-/// Most statements [`apply_cron`] issues: hub verdicts, candidate deletes,
+/// Most statements [`apply_cron`] issues: hub verdicts, failed candidates,
 /// candidate inserts, the purge, the eviction, one per pinged cache, the
 /// `dead_caches` record and its expiry (ADR-0022).
 #[allow(clippy::cast_possible_truncation)] // a small constant
@@ -1136,7 +1144,7 @@ fn dead_cache_statements(
 /// `dead` rows. G1 keeps the rows its backoff needs, and never evicts a
 /// reserved return, which belongs to the active cap.
 fn history_sql(g1: bool) -> (String, String) {
-    use gwc_core::verify::{DEAD_MAX, PURGE_BATCH};
+    use gwc_core::verify::{CANDIDATE_MAX_AGE, DEAD_MAX, DEAD_TTL, HINT_RETRY, PURGE_BATCH};
     if g1 {
         use gwc_core::update::{G1_DEAD, G1_DEAD_PER_24};
         let history = "status = 'dead' AND last_seen <= COALESCE(last_checked, 0)";
@@ -1174,9 +1182,19 @@ fn history_sql(g1: bool) -> (String, String) {
         (purge, evict)
     } else {
         let history = "status = 'dead'";
+        // Two more rows go (ADR-0034). `?1` is DEAD_TTL ago.
+        // - A hint that never answered: it is kept only to tell HINT_RETRY.
+        // - A candidate still waiting for its check when the hint is too old
+        //   to be taken: it would keep its /24 closed to fresher ones.
+        let hint_age = DEAD_TTL - HINT_RETRY;
+        let waiting_age = DEAD_TTL - CANDIDATE_MAX_AGE;
         let purge = format!(
-            "DELETE FROM hubs WHERE ip IN (SELECT ip FROM hubs WHERE {history} \
-             AND last_seen < ?1 AND COALESCE(last_checked, first_seen) < ?1 LIMIT {PURGE_BATCH})"
+            "DELETE FROM hubs WHERE ip IN (SELECT ip FROM hubs WHERE ({history} \
+             AND ((last_seen < ?1 AND COALESCE(last_checked, first_seen) < ?1) \
+             OR (source = 'try_hubs' AND failures = 0 AND last_seen <= COALESCE(last_checked, 0) \
+             AND last_checked < ?1 + {hint_age}))) \
+             OR (status = 'unverified' AND source = 'try_hubs' AND last_seen < ?1 + {waiting_age}) \
+             LIMIT {PURGE_BATCH})"
         );
         let evict = format!(
             "DELETE FROM hubs WHERE ip IN (SELECT ip FROM hubs WHERE {history} \
@@ -1228,20 +1246,64 @@ fn verdict_sql(g1: bool) -> String {
     )
 }
 
+/// Keeps failed hints (`?1`, their addresses) as `dead` at `?2`. Never
+/// listed, they have `failures = 0`; a delisted hub keeps its count. With
+/// `last_seen = 0` the owner's registration is neither coalesced nor taken for
+/// one already queued (ADR-0034).
+const FAILED_HINTS_SQL: &str = "UPDATE hubs SET status = 'dead', last_seen = 0, last_checked = ?2 \
+     WHERE ip IN (SELECT value FROM json_each(?1)) AND status = 'unverified' AND source = 'try_hubs'";
+
+/// Stores up to `?3` of the hints in `?1`, in their order, as candidates at
+/// `?2` (ADR-0034). A hint is passed over, and takes no room, if
+/// - its address has a row, unless it first came here as a hint, it is
+///   `dead`, its owner has not registered since, and it failed its last check
+///   at least [`HINT_RETRY`] ago;
+/// - another candidate of its /24 waits for its check, or comes before it in
+///   the list. So a /24 has one candidate at most, and a run checks one.
+///
+/// A `dead` row queued again loses what its owner last said of itself (client,
+/// leaves, uptime): it is old, and may be about another port.
+///
+/// Returns one row per candidate stored, whose `failures` is above 0 if the
+/// hub had been listed. Reads: one scan of `hubs` and one lookup per hint.
+///
+/// [`HINT_RETRY`]: gwc_core::verify::HINT_RETRY
+fn hints_sql() -> String {
+    use gwc_core::verify::HINT_RETRY;
+    // `json_each` numbers the list in `key`. With a single MIN(), SQLite takes
+    // the other columns from the row that holds it.
+    format!(
+        "INSERT INTO hubs (ip, port, status, source, first_seen, last_seen) \
+         SELECT ip, port, 'unverified', 'try_hubs', ?2, seen FROM ( \
+         SELECT MIN(key) AS turn, value ->> 'ip' AS ip, CAST(value ->> 'port' AS INTEGER) AS port, \
+         CAST(value ->> 'seen' AS INTEGER) AS seen FROM json_each(?1) \
+         WHERE NOT EXISTS (SELECT 1 FROM hubs AS h WHERE h.ip = value ->> 'ip' \
+         AND (h.status = 'dead' AND h.source = 'try_hubs' \
+         AND h.last_seen <= COALESCE(h.last_checked, 0) \
+         AND h.last_checked <= ?2 - {HINT_RETRY}) IS NOT TRUE) \
+         AND rtrim(value ->> 'ip', '0123456789') NOT IN (SELECT rtrim(w.ip, '0123456789') \
+         FROM hubs AS w WHERE w.status = 'unverified' AND w.source = 'try_hubs') \
+         GROUP BY rtrim(value ->> 'ip', '0123456789') ORDER BY turn LIMIT ?3) WHERE true \
+         ON CONFLICT (ip) DO UPDATE SET port = excluded.port, status = 'unverified', \
+         vendor = NULL, version = NULL, leaves = NULL, max_leaves = NULL, up_since = NULL, \
+         last_seen = excluded.last_seen, last_checked = NULL RETURNING failures"
+    )
+}
+
 /// Apply a run's results in one batch (ADR-0012). Each guard is evaluated
 /// when the batch runs, not when the hub was read, so a request racing the
 /// cron wins:
 /// - a verdict applies only to the port that was dialled and, on G1, only to
 ///   a row that still holds an active slot;
-/// - a failed candidate is deleted only if it is still an `unverified`
+/// - a failed candidate becomes `dead` only if it is still an `unverified`
 ///   candidate (one that registered itself meanwhile stays).
 ///
-/// Writes: 1 row per verdict, deleted candidate, inserted candidate, purged
+/// Writes: 1 row per verdict, failed candidate, stored candidate, purged
 /// or evicted row, verified or failed cache, and `dead_caches` record written
 /// or expired. A deleted cache writes 2 rows: the row and its `caches_host`
 /// entry, and on G1 a third, its `caches_source_group` entry. Reads: the
-/// verdict and delete statements look rows up by primary key; the purge and
-/// the eviction each scan `hubs`, and the expiry scans `dead_caches`
+/// verdict and failed-hint statements look rows up by primary key; the purge,
+/// storing the hints ([`hints_sql`]) and the eviction each scan `hubs`, and the expiry scans `dead_caches`
 /// ([`dead_cache_statements`]).
 pub async fn apply_cron(db: &D1Database, now: u64, w: &CronWrites, g1: bool) -> Result<Removed> {
     use gwc_core::verify::CacheAction;
@@ -1253,13 +1315,10 @@ pub async fn apply_cron(db: &D1Database, now: u64, w: &CronWrites, g1: bool) -> 
                 .bind(&[json(&serde_json::json!(w.verdicts)), num(now)])?,
         );
     }
-    if !w.deletes.is_empty() {
+    if !w.failed_hints.is_empty() {
         stmts.push(
-            db.prepare(
-                "DELETE FROM hubs WHERE ip IN (SELECT value FROM json_each(?1)) \
-                 AND status = 'unverified' AND source = 'try_hubs'",
-            )
-            .bind(&[json(&serde_json::json!(w.deletes))])?,
+            db.prepare(FAILED_HINTS_SQL)
+                .bind(&[json(&serde_json::json!(w.failed_hints)), num(now)])?,
         );
     }
     let insert_at = stmts.len();
@@ -1269,15 +1328,11 @@ pub async fn apply_cron(db: &D1Database, now: u64, w: &CronWrites, g1: bool) -> 
             .iter()
             .map(|(a, seen)| serde_json::json!({"ip": a.ip().to_string(), "port": a.port(), "seen": seen}))
             .collect();
-        stmts.push(
-            db.prepare(
-                "INSERT INTO hubs (ip, port, status, source, first_seen, last_seen) \
-                 SELECT value ->> 'ip', CAST(value ->> 'port' AS INTEGER), 'unverified', 'try_hubs', \
-                 ?2, CAST(value ->> 'seen' AS INTEGER) FROM json_each(?1) WHERE true \
-                 ON CONFLICT (ip) DO NOTHING",
-            )
-            .bind(&[json(&serde_json::json!(list)), num(now)])?,
-        );
+        stmts.push(db.prepare(hints_sql()).bind(&[
+            json(&serde_json::json!(list)),
+            num(now),
+            num(w.candidates_room),
+        ])?);
     }
     let purge_at = stmts.len();
     stmts.extend(history_statements(db, now, g1)?);
@@ -1307,12 +1362,21 @@ pub async fn apply_cron(db: &D1Database, now: u64, w: &CronWrites, g1: bool) -> 
             .and_then(|m| m.changes)
             .unwrap_or(0)
     };
+    let stored = if w.candidates.is_empty() {
+        Vec::new()
+    } else {
+        #[derive(Deserialize)]
+        struct Stored {
+            failures: f64,
+        }
+        match results.get(insert_at) {
+            Some(r) => keep(r, "store_hints", |s: Stored| int::<u64>(s.failures))?,
+            None => Vec::new(),
+        }
+    };
     Ok(Removed {
-        candidates_added: if w.candidates.is_empty() {
-            0
-        } else {
-            changes(insert_at)
-        },
+        candidates_added: stored.len(),
+        candidates_delisted: stored.iter().filter(|&&failures| failures > 0).count(),
         purged: changes(purge_at),
         evicted: changes(purge_at + 1),
     })
@@ -1357,12 +1421,16 @@ mod tests {
     }
 
     #[test]
-    fn g2_history_statements_are_exactly_what_g2_has_always_run() {
+    fn g2_history_drops_hints_sooner_than_delisted_hubs() {
         let (purge, evict) = history_sql(false);
         assert_eq!(
             purge,
-            "DELETE FROM hubs WHERE ip IN (SELECT ip FROM hubs WHERE status = 'dead' \
-             AND last_seen < ?1 AND COALESCE(last_checked, first_seen) < ?1 LIMIT 100)"
+            "DELETE FROM hubs WHERE ip IN (SELECT ip FROM hubs WHERE (status = 'dead' \
+             AND ((last_seen < ?1 AND COALESCE(last_checked, first_seen) < ?1) \
+             OR (source = 'try_hubs' AND failures = 0 AND last_seen <= COALESCE(last_checked, 0) \
+             AND last_checked < ?1 + 151200))) \
+             OR (status = 'unverified' AND source = 'try_hubs' AND last_seen < ?1 + 86400) \
+             LIMIT 100)"
         );
         assert_eq!(
             evict,

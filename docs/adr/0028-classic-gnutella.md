@@ -5,8 +5,8 @@
 0.7.0 switched off. On in the public cache since v0.8.0 (2026-12-22), and kept
 on since gate 4 was accepted on 2027-01-01. Switching G1 on follows ["Before
 switching G1 on"](#before-switching-g1-on). Amends ADR-0002, ADR-0006, ADR-0012
-and ADR-0024. Amended by ADR-0032 (the landing page). No UDP, GWC1 output or
-redirects.
+and ADR-0024. Amended by ADR-0032 (the landing page) and ADR-0034 (peer hints
+are counted in the log, still not used). No UDP, GWC1 output or redirects.
 
 Note, 2026-12-21: gate 2's test deployment is made and removed as the
 [runbook](../operations.md#test-deployment) describes. The decision is unchanged.

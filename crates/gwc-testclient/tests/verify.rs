@@ -206,15 +206,15 @@ fn hubs_are_judged_by_their_handshake() {
 
     // 4.2.5.1 offered 4.2.3.1 (fresh), 4.2.3.2 (two days old) and a private
     // address. Only the fresh one becomes a candidate, checked on the next
-    // run; blocked here, so it fails and is deleted.
+    // run; blocked here, so it fails and is kept as dead (ADR-0034).
     let from = len(&log);
     cron(&c, &log);
     let candidate = hub_line(&log, from, "4.2.3.1");
     assert_eq!(candidate["class"], "candidate");
     assert_eq!(
         (&candidate["result"], &candidate["now"]),
-        (&"blocked".into(), &"deleted".into()),
-        "a failed candidate is deleted: {candidate}"
+        (&"blocked".into(), &"dead".into()),
+        "a failed candidate is remembered: {candidate}"
     );
     for never in ["4.2.3.2", "192.168.1.1"] {
         assert!(

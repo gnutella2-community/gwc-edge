@@ -43,6 +43,7 @@ proptest! {
         if let handshake::Parse::Done(reply) = handshake::parse_reply(&bytes) {
             let _ = reply.verdict();
             let _ = reply.try_hubs();
+            let _ = reply.try_ultrapeers();
         }
     }
 
@@ -55,6 +56,7 @@ proptest! {
         if let handshake::Parse::Done(reply) = handshake::parse_reply(raw.as_bytes()) {
             let _ = reply.verdict();
             let _ = reply.try_hubs();
+            let _ = reply.try_ultrapeers();
         }
     }
 }

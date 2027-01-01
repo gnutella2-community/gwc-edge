@@ -10,7 +10,8 @@
 //! - `url=`: a third cache, stored as `pending` until the cron has pinged it.
 //! - Both pools use `counts`. G1 rechecks its caps at admission. Any row
 //!   refreshed less than [`COALESCE`] ago is not written, whatever its status
-//!   or port.
+//!   or port, except a hint still waiting for its check: nobody at that
+//!   address refreshed it (ADR-0034).
 
 use std::net::{Ipv4Addr, SocketAddrV4};
 
@@ -290,6 +291,11 @@ pub fn plan_hub(existing: Option<&HubRow>, claim: &HubClaim, now: u64, live: u64
             HubPlan::Insert
         };
     };
+    // Another hub named this address and it waits for its check. The time in
+    // the row is that hub's claim, so it cannot hold the owner back.
+    if row.status == "unverified" && row.source == "try_hubs" {
+        return HubPlan::Requeue { was_try_hubs: true };
+    }
     if now.saturating_sub(row.last_seen) < COALESCE {
         return HubPlan::Coalesced;
     }
@@ -309,7 +315,7 @@ pub fn plan_hub(existing: Option<&HubRow>, claim: &HubClaim, now: u64, live: u64
             _ => HubPlan::Queued,
         },
         _ => HubPlan::Requeue {
-            was_try_hubs: row.source == "try_hubs",
+            was_try_hubs: false,
         },
     }
 }
@@ -628,16 +634,19 @@ mod tests {
     #[test]
     fn an_unverified_hub_is_requeued_for_the_cron() {
         let c = claim();
-        assert_eq!(
-            plan_hub(
-                Some(&row(6347, "unverified", "try_hubs", NOW - COALESCE)),
-                &c,
-                NOW,
-                MAX_HUBS
-            ),
-            HubPlan::Requeue { was_try_hubs: true },
-            "a candidate that registers itself leaves the X-Try-Hubs cap, even at the cap"
-        );
+        for named_at in [NOW - COALESCE, NOW] {
+            assert_eq!(
+                plan_hub(
+                    Some(&row(6347, "unverified", "try_hubs", named_at)),
+                    &c,
+                    NOW,
+                    MAX_HUBS
+                ),
+                HubPlan::Requeue { was_try_hubs: true },
+                "a candidate that registers itself leaves the X-Try-Hubs cap, even at the cap, \
+                 and however recently another hub named it"
+            );
+        }
         assert_eq!(
             plan_hub(
                 Some(&row(6346, "unverified", "update", NOW - COALESCE)),
@@ -696,6 +705,15 @@ mod tests {
         let mut try_hubs = dead(1, NOW - 7_200, NOW - 7_300);
         try_hubs.source = "try_hubs".into();
         assert_eq!(plan_hub(Some(&try_hubs), &c, NOW, 10), HubPlan::Reregister);
+        // A hint that failed a minute ago was never listed: no wait at all.
+        let failed_hint = HubRow {
+            source: "try_hubs".into(),
+            ..dead(0, NOW - 60, 0)
+        };
+        assert_eq!(
+            plan_hub(Some(&failed_hint), &c, NOW, 10),
+            HubPlan::Reregister
+        );
     }
 
     #[test]

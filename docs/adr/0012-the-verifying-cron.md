@@ -9,7 +9,9 @@ leaked socket is), ADR-0022 (a cache deleted after failed pings is remembered
 for 48 h) and ADR-0023 (the cache ping carries a urlfile get). Amended by
 ADR-0021 (2026-11-28): the cron may advertise this cache to one verified cache
 a run, with free ledger units only. Amended by ADR-0028: an opt-in G1 run
-verifies the G1 database on a schedule of its own.
+verifies the G1 database on a schedule of its own. Amended by ADR-0034: a
+failed `X-Try-Hubs` candidate is kept as `dead`, and a hub that only other hubs
+brought here can be checked again when one names it, at most once in 6 hours.
 
 ## Context
 Since ADR-0011, a hub is listed only after a successful G2 handshake, and

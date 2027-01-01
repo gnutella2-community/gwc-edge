@@ -14,6 +14,12 @@ Rust and runs on the Cloudflare Workers Free plan, with a D1 database.
 
 **Public cache:** [`http://gwc-edge.net/`](http://gwc-edge.net/)
 
+gwc-edge is part of
+[Gnutella2 Community](https://github.com/gnutella2-community), with the
+[Gnutella2 Protocol Reference](https://github.com/gnutella2-community/gnutella2-spec),
+a working draft that describes the packets and exchanges of Gnutella2, for people
+who write or maintain a client.
+
 ## Use it
 
 To use the cache for Gnutella2 in Shareaza, press **F9** to open Discovery. If

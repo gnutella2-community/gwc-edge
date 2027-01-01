@@ -6,7 +6,7 @@
 //! lines land late.
 
 use gwc_testclient::Client;
-use gwc_testclient::logs::{is_request_line, json_since, mark, settle};
+use gwc_testclient::logs::{is_request_line, mark, settle};
 
 /// A request to send: method, path or query, extra headers.
 struct Req {
@@ -148,10 +148,37 @@ fn one_json_line_per_request_on_every_path() {
 fn no_line_carries_the_requester_address() {
     let log = std::env::var("GWC_LOG_FILE").expect("GWC_LOG_FILE");
     let c = Client::new(&std::env::var("GWC_BASE_URL").expect("GWC_BASE_URL"));
-    // Wait for every earlier request's line before reading them all.
-    let _ = mark(&c, &log);
-    for v in json_since(&log, 0) {
-        assert!(!v.to_string().contains("127.0.0.1"), "{v}");
+    let canonical = std::env::var("GWC_CANONICAL_URL").expect("GWC_CANONICAL_URL");
+    let host = canonical
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    let from = mark(&c, &log);
+
+    // Every path, from a known address of each family. Three rounds: one
+    // update a minute is allowed, so each address has at least one limited,
+    // even if a new minute starts between two rounds.
+    let mut sent = 0;
+    for source in ["203.0.113.77", "2001:db8:5ec7:77::1"] {
+        for (r, _) in (0..3).flat_map(|_| every_path(host)) {
+            let mut headers: Vec<(&str, &str)> =
+                r.headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            headers.push(("CF-Connecting-IP", source));
+            let _ = c.request(r.method, &r.suffix, &headers);
+            sent += 1;
+        }
+    }
+    let lines = settle(&log, from, sent, is_request_line);
+    assert_eq!(lines.len(), sent, "a line for each request");
+    let limited = lines.iter().filter(|l| l["kind"] == "limited").count();
+    assert!(limited >= 2, "{limited} limited requests");
+
+    // The text as written, so a line that is not JSON counts too. The
+    // prefixes also catch an address cut to its network.
+    let raw = std::fs::read(&log).expect("the log");
+    let text = String::from_utf8_lossy(&raw[from..]);
+    for needle in ["203.0.113.", "2001:db8", "2001:0db8"] {
+        let found = text.lines().find(|l| l.to_lowercase().contains(needle));
+        assert_eq!(found, None, "{needle} in the log");
     }
 }
 

@@ -1244,5 +1244,11 @@ with green CI?" fails with an `::error::` saying why:
   a moment to answer.
 
 **A migration changed after it was merged.** CI fails at "migrations are frozen":
-an existing file under `migrations/` no longer matches `SHA256SUMS`. Revert
-it and add a new `000N_*.sql` instead (ADR-0015).
+an existing file under `migrations/` no longer matches `SHA256SUMS`, or it
+is not as it first reached `main`. Put the file back, with its line, and add
+a new `000N_*.sql` instead (ADR-0015).
+
+One case has no such way out: a merged migration that passes in CI but fails on
+the production database, which then stops at it. Repair the data by hand so that
+it can apply. If the migration itself must change, change
+`scripts/check-migrations.sh` in the same pull request, and say why.

@@ -14,12 +14,18 @@ Rust and runs on the Cloudflare Workers Free plan, with a D1 database.
 
 **Public cache:** [`http://gwc-edge.net/`](http://gwc-edge.net/)
 
+gwc-edge is part of
+[Gnutella2 Community](https://github.com/gnutella2-community), with the
+[Gnutella2 Protocol Reference](https://github.com/gnutella2-community/gnutella2-spec),
+a working draft that describes the packets and exchanges of Gnutella2, for people
+who write or maintain a client.
+
 ## Use it
 
-In Shareaza, press **F9** to open Discovery. If `http://gwc-edge.net/` is already
-listed, you are done: the
-[Prev-I fork](https://github.com/gnutella2-community/Shareaza) has included it
-since 2.7.11.2.
+To use the cache for Gnutella2 in Shareaza, press **F9** to open Discovery. If
+`http://gwc-edge.net/` is already listed, you are done: the [Prev-I
+fork](https://github.com/gnutella2-community/Shareaza) has included it since
+2.7.11.2.
 
 Otherwise, right-click and choose **Add Service…**, change **Type** from
 *G1 GWebCache* to **G2 GWebCache**, and enter `http://gwc-edge.net/`. Keep your
@@ -48,9 +54,10 @@ G2 web caches in Shareaza 2.7.10.6's default list, only one still answered.
   keep its usage low.
 - **Shows its own state:** a landing page, `/stats` (JSON) and `/healthz`.
 
-Classic Gnutella (G1) support is experimental and off by default
-([ADR-0028](docs/adr/0028-classic-gnutella.md)). It was contributed by
-[Rick Carlino](https://github.com/RickCarlino).
+The public cache also serves classic Gnutella (G1): it checks G1 hosts before
+listing them, and keeps them in a database of their own. In your own cache, G1 is
+off until you turn it on ([ADR-0028](docs/adr/0028-classic-gnutella.md)). G1
+support was contributed by [Rick Carlino](https://github.com/RickCarlino).
 
 ## How it is made
 

@@ -69,7 +69,7 @@ a GitHub account.
    (`git fetch <upstream> tag v0.7.1 && git push origin v0.7.1`). A sync
    deploys nothing by itself. GitHub also disables scheduled workflows after
    60 days without activity in a public repository: re-enable `prod-smoke`
-   when that happens.
+   when that happens, and `g1-guard` if G1 is on.
 
 The Worker and the D1 database are both named `gwc-edge`: if your
 Cloudflare account already has a Worker or a D1 database of that name used

@@ -38,7 +38,8 @@ name: g1-guard
 # problem (the G2 cron writes every 10 minutes) and fails the run.
 #
 # GitHub also disables scheduled workflows after 60 days without repository
-# activity, far beyond a soak of one week.
+# activity. The Worker cannot start a disabled one: re-enable it in the Actions
+# tab (docs/operations.md, "The G1 soak").
 
 on:
   schedule:

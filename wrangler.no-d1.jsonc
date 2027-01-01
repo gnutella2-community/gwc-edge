@@ -7,7 +7,7 @@
   "main": "crates/gwc-worker/build/index.js",
   "compatibility_date": "2026-10-20",
   "build": {
-    "command": "cd crates/gwc-worker && GWC_GIT_SHA=$(git rev-parse --short HEAD 2>/dev/null || echo unknown) worker-build --release",
+    "command": "scripts/build-worker.sh",
     "watch_dir": ["crates/gwc-core/src", "crates/gwc-worker/src"]
   },
   "vars": {

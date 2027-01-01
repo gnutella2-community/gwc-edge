@@ -1,9 +1,12 @@
 # ADR-0028: Opt-in Gnutella hosts over HTTP
 
-**Status:** accepted, 2026-12-21, for [#50](https://github.com/gnutella2-community/gwc-edge/issues/50),
-released in 0.7.0 switched off. Switching G1 on follows
-["Before switching G1 on"](#before-switching-g1-on). Amends ADR-0002, ADR-0006, ADR-0012 and ADR-0024.
-Amended by ADR-0032 (the landing page). No UDP, GWC1 output or redirects.
+**Status:** accepted, 2026-12-21, for
+[#50](https://github.com/gnutella2-community/gwc-edge/issues/50), released in
+0.7.0 switched off. On in the public cache since v0.8.0 (2026-12-22), and kept
+on since gate 4 was accepted on 2027-01-01. Switching G1 on follows ["Before
+switching G1 on"](#before-switching-g1-on). Amends ADR-0002, ADR-0006, ADR-0012
+and ADR-0024. Amended by ADR-0032 (the landing page). No UDP, GWC1 output or
+redirects.
 
 Note, 2026-12-21: gate 2's test deployment is made and removed as the
 [runbook](../operations.md#test-deployment) describes. The decision is unchanged.
@@ -90,6 +93,23 @@ is unchanged.
 
 Note, 2026-12-25: the owner decided to release that change as v0.8.3 and start
 gate 4's week again from its deploy. The decision is unchanged.
+
+Note, 2027-01-01: gate 4's week ran on v0.8.3 from 2026-12-25 at 16:41 UTC to
+2027-01-01 at 16:41 UTC, with no deploy in between. Each network's 1,008 cron
+runs succeeded and none is missing, and the quota guard has a green run for each
+of the 168 hours. G1's highest daily totals were 27,677 D1 rows read and 471
+written, on different days. The estimates below are 686,144 reads, churn and
+refusals included, and 6,939 writes without them. In a log recording of 9.7
+hours on the last day, `evicted` was 0 in all 58 G1 runs, and the longest took
+11.5 seconds, so none of them overlapped. The recording's 4 updates were all
+accepted, with no `ip:race`, `no_counter` or `rate_limiter_unavailable`. This
+evidence has two limits. No daily check found more than 3 G1 hosts served, so
+the week says little about full pools, which gate 2 tested in selected cases.
+The log, the only place those three labels show, was read in samples of up to an
+hour and a half before the last day, so it does not cover the whole week. The
+owner accepted gate 4 on these results
+([#77](https://github.com/gnutella2-community/gwc-edge/issues/77)), and G1 stays
+on. The decision is unchanged.
 
 ## Isolation
 

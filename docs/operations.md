@@ -107,6 +107,14 @@ repository variable, and the hourly `g1-guard` workflow turns it off when a
 daily quota is projected to run out, so the soak does not depend on anyone's
 computer.
 
+On the public cache that week ended on 2027-01-01. The owner accepted gate 4,
+and G1 stays on. The guard and its trigger keep running for as long as G1 is on,
+and the rules below hold for that time. Replace the trigger's token before it
+expires, and the analytics token too if it has an expiry. GitHub disables
+scheduled workflows after 60 days without repository activity, this guard
+included. The trigger cannot start a disabled workflow, and nobody gets mail for
+that: re-enable it in the Actions tab.
+
 **Before switching G1 on.** Production runs the highest release tag that
 passes the deploy gate, and the guard's switch-off deploys that one again: a
 rollback by hand to a lower tag would be undone by it. Gates 2 and 3 are
@@ -123,8 +131,8 @@ switch G1 on with.
 2. **Create the analytics token.** Cloudflare dashboard, API tokens, a custom
    token with one permission: Account, Account Analytics, Read. Account
    resources: this account only. No zone permission and no write permission:
-   it reads usage and changes nothing. An expiry is optional, and if set it
-   has to outlast the soak, since an expired token fails every run.
+   it reads usage and changes nothing. An expiry is optional. If it has
+   one, replace the token before then: an expired token fails every run.
 3. **Set two repository secrets** (Settings, Secrets and variables, Actions,
    Secrets, not the `production` environment's): `CLOUDFLARE_ANALYTICS_TOKEN`,
    the token, and `CLOUDFLARE_ACCOUNT_ID`, the same account id the deploy
@@ -176,7 +184,7 @@ Starting at minute 20 should let the hour that just ended settle in the
 analytics. How long that takes has not been measured: the drill allows up to 25
 minutes for two readings to agree, and Cloudflare documents no figure. A later
 minute would delay every switch-off by as much, so it is a trade-off to
-revisit once the soak shows how late the totals really settle.
+revisit if that is ever measured.
 
 Early in the day the projection has one hour to go on. At 00:20 and at 01:20 it
 is 24 times a single hour (yesterday's 23:00, then hour 0), so one busy hour
@@ -211,8 +219,8 @@ safe side: G1 goes off.
     hand is refused too: get CI green on the tag production runs, or run
     `scripts/deploy.sh` from a checkout of that tag without
     `GWC_G1_DATABASE_ID` (the script run by hand has no gate).
-  - **Do not start `ci` again on the release production runs during the
-    soak.** While that run is in progress, or if it turns red, the gate no
+  - **Do not start `ci` again on the release production runs while G1 is
+    on.** While that run is in progress, or if it turns red, the gate no
     longer passes the tag production runs, and a switch-off in that window
     deploys the release before it as a rollback. For 0.8.3 that is
     0.8.2, whose replies make WireShare ban the cache.
@@ -260,8 +268,8 @@ has no address and reads no database. It is published by hand, apart from
 gwc-edge, so changing it is not a release.
 1. **Create the token.** GitHub, Settings, Developer settings, Fine-grained
    tokens. Resource owner: the repository's owner. Repository access: this one
-   only. Permissions: Actions, read and write, which adds Metadata, read. An
-   expiry some days after the soak. Whoever holds the token can start any
+   only. Permissions: Actions, read and write, which adds Metadata, read. Give
+   it an expiry, and replace it before then. Whoever holds the token can start any
    workflow that can be started by hand, `deploy` with `rollback` included, so
    they can put back an older release that passes the gate (ADR-0029). They can
    also cancel or disable workflows, this guard among them, and delete runs.
@@ -278,9 +286,9 @@ gwc-edge, so changing it is not a release.
    line: HTTP 401 is a wrong or expired token, 403 or 404 a missing permission
    or a wrong repository, 422 a workflow that is disabled. Nobody gets mail for that, so the daily look at the
    run list stays.
-4. **After the soak**, if G1 goes off: `wrangler delete -c
-   scripts/g1-guard-trigger/wrangler.jsonc`, and revoke the token. If G1 stays
-   on, replace the token before it expires (`wrangler secret put` again).
+4. **When G1 goes off for good**: `wrangler delete -c
+   scripts/g1-guard-trigger/wrangler.jsonc`, and revoke the token. While G1
+   is on, replace the token before it expires (`wrangler secret put` again).
 
 It costs 24 invocations a day and one of the account's five Cron Triggers on the
 Free plan. gwc-edge uses two with G1 on, and so does a test instance with G1 on.
@@ -293,7 +301,7 @@ Free plan. gwc-edge uses two with G1 on, and so does a test instance with G1 on.
   a run can start late, and some are dropped. On the soak's first night, with one
   attempt an hour, runs started only at 00:34 and 07:23 UTC, and none of the
   first eight attempts of the four-an-hour schedule started. The trigger above
-  covers that. During the soak the owner looks at the
+  covers that. While G1 is on, the owner looks at the
   guard's run list (Actions, g1-guard) every day, and a gap in it is looked
   into then.
 - It does not wait for approvals. Required reviewers on the `production`

@@ -44,6 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the migration check reads the history of main
       # Installs every tool at the version pinned in mise.toml / mise.lock.
       - uses: jdx/mise-action@8418fedb1110381a0d3ba51a7a415d7c1b884550 # v5.2.2
         with:
@@ -55,11 +56,7 @@ jobs:
       - name: stable toolchain is the default (the nightly is for fuzzing only)
         run: rustc --version | grep -q '^rustc 1\.99\.1 '
       - name: migrations are frozen (v0.1.0 on; a change is a new, listed file)
-        working-directory: migrations
-        run: |
-          sha256sum -c SHA256SUMS
-          diff <(ls -1 *.sql) <(awk '{print $2}' SHA256SUMS | sort) \
-            || { echo "every migration must be listed in SHA256SUMS"; exit 1; }
+        run: scripts/check-migrations.sh
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy (native)

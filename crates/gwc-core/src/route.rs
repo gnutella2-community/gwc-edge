@@ -54,6 +54,23 @@ pub fn classic_stats(query: &str) -> bool {
         .is_some_and(|(_, v)| v.eq_ignore_ascii_case("gnutella"))
 }
 
+/// The page with a path of its own at `path`, whatever the host and the query.
+fn fixed_page(path: &str) -> Option<Route> {
+    match path {
+        "/robots.txt" => Some(Route::Robots),
+        "/stats" => Some(Route::Stats),
+        "/healthz" => Some(Route::Healthz),
+        _ => None,
+    }
+}
+
+/// Whether `url` ends on a page with a path of its own: a cache there would
+/// answer every client with that page.
+#[must_use]
+pub fn on_fixed_page(url: &CacheUrl) -> bool {
+    fixed_page(split(&url.url).1).is_some()
+}
+
 /// Route a request. `host` is the `Host` header (with any port), `path` and
 /// `query` are as received (query without `?`).
 ///
@@ -76,11 +93,8 @@ pub fn classify(
     if method == Method::Other {
         return Route::MethodNotAllowed;
     }
-    match path {
-        "/robots.txt" => return Route::Robots,
-        "/stats" => return Route::Stats,
-        "/healthz" => return Route::Healthz,
-        _ => {}
+    if let Some(page) = fixed_page(path) {
+        return page;
     }
     let (canonical_authority, canonical_path) = split(&canonical.url);
     if path != "/" && !path.eq_ignore_ascii_case(canonical_path) {

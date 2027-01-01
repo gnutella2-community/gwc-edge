@@ -91,6 +91,25 @@ test("non-public names are refused as the Worker refuses them (shared vectors)",
   }
 });
 
+test("a canonical URL on one of the Worker's own pages is refused, by name (shared cases)", () => {
+  const cases = JSON.parse(
+    readFileSync(new URL("../crates/gwc-core/testdata/canonical_paths.json", import.meta.url), "utf8"),
+  );
+  const template = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+  const refused = (path, message) =>
+    assert.throws(
+      () => render(template, { canonicalUrl: `http://gwc.example.org${path}`, databaseId: ID }),
+      (e) => e.message.includes(message),
+      path,
+    );
+  assert.ok(cases.reserved.length > 0 && cases.dot_segments.length > 0 && cases.allowed.length > 0);
+  for (const path of cases.reserved) refused(path, `CANONICAL_URL ends on ${path},`);
+  for (const path of cases.dot_segments) refused(path, "CANONICAL_URL has a . or .. segment");
+  for (const path of cases.allowed) {
+    assert.equal(canonicalHost(`http://gwc.example.org${path}`), "gwc.example.org", path);
+  }
+});
+
 test("G1 requires a distinct database and gets its own schedule", () => {
   const template = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
   const base = { canonicalUrl: "http://gwc.example.net/", databaseId: ID };

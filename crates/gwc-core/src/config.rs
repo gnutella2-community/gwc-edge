@@ -4,6 +4,7 @@ use std::net::SocketAddrV4;
 
 use crate::cache_url::{CacheUrl, normalize};
 use crate::policy::{DEFAULT_DENYLIST, parse_denylist};
+use crate::route::on_fixed_page;
 
 /// Hosts or caches per reply when not configured.
 pub const DEFAULT_COUNT: usize = 20;
@@ -71,8 +72,12 @@ impl Config {
 pub enum ConfigError {
     /// `CANONICAL_URL` is missing.
     MissingCanonicalUrl,
-    /// `CANONICAL_URL` is not a URL Shareaza can use (it must be plain `http://`).
+    /// `CANONICAL_URL` is not a URL Shareaza can use (it must be plain `http://`),
+    /// or its path has a `.` or `..` segment.
     BadCanonicalUrl(String),
+    /// `CANONICAL_URL` ends on a path the Worker answers with a page of its
+    /// own (`/stats`, `/healthz`, `/robots.txt`).
+    ReservedCanonicalPath(String),
     /// `TEST_DIAL` is malformed or maps to an address outside 127.0.0.0/8.
     BadTestDial,
 }
@@ -99,6 +104,12 @@ impl Config {
             .filter(|v| !v.trim().is_empty())
             .ok_or(ConfigError::MissingCanonicalUrl)?;
         let canonical = normalize(&raw).map_err(|_| ConfigError::BadCanonicalUrl(raw.clone()))?;
+        if has_dot_segment(&canonical.url) {
+            return Err(ConfigError::BadCanonicalUrl(raw));
+        }
+        if on_fixed_page(&canonical) {
+            return Err(ConfigError::ReservedCanonicalPath(canonical.url));
+        }
         let count = |name| {
             var(name)
                 .and_then(|v| v.trim().parse::<usize>().ok())
@@ -121,6 +132,15 @@ impl Config {
                 .transpose()?,
         })
     }
+}
+
+/// Whether a part of `url` between slashes is `.` or `..`, percent-encoded or
+/// not: the URL standard resolves it, so the Worker would see another path.
+fn has_dot_segment(url: &str) -> bool {
+    url.split('/').any(|s| {
+        let s = s.to_ascii_lowercase().replace("%2e", ".");
+        s == "." || s == ".."
+    })
 }
 
 /// `target=127.x.y.z:port` pairs, comma-separated.
@@ -323,6 +343,34 @@ mod tests {
                 !cfg.contains("\"ADVERTISE\": \"on\""),
                 "a shipped config must not advertise"
             );
+        }
+    }
+
+    /// The shared cases (`testdata/canonical_paths.json`), also run against
+    /// `scripts/render-config.mjs`.
+    #[test]
+    fn canonical_url_may_not_end_on_a_fixed_page() {
+        let all: serde_json::Value =
+            serde_json::from_str(include_str!("../testdata/canonical_paths.json")).unwrap();
+        let urls = |kind: &str| -> Vec<String> {
+            let paths = all[kind].as_array().unwrap();
+            assert_ne!(paths.len(), 0);
+            let url =
+                |p: &serde_json::Value| format!("http://gwc.example.org{}", p.as_str().unwrap());
+            paths.iter().map(url).collect()
+        };
+        let parse = |url: &str| Config::from_vars(vars(&[("CANONICAL_URL", url)]));
+        for url in urls("reserved") {
+            let refused = Err(ConfigError::ReservedCanonicalPath(url.clone()));
+            assert_eq!(parse(&url), refused);
+            // The clean-up drops a trailing dot, which leaves the same path.
+            assert_eq!(parse(&format!("{url}.")), refused);
+        }
+        for url in urls("dot_segments") {
+            assert_eq!(parse(&url), Err(ConfigError::BadCanonicalUrl(url.clone())));
+        }
+        for url in urls("allowed") {
+            assert_eq!(parse(&url).unwrap().canonical_url.url, url);
         }
     }
 

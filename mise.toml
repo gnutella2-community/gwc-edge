@@ -1,5 +1,6 @@
 # Every tool this repository needs, pinned. CI installs from this same file
-# (jdx/mise-action), so local and CI builds use identical versions.
+# (jdx/mise-action), so local and CI builds use identical versions. The oldest
+# Rust that Cargo.toml promises is not here: scripts/check-min-rust.sh adds it.
 
 [tools]
 # Stable toolchain. The wasm target is what Cloudflare Workers run;

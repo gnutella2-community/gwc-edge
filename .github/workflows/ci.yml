@@ -84,6 +84,8 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
+      - name: minimum Rust version (Cargo.toml's rust-version still compiles)
+        run: scripts/check-min-rust.sh
 
   wasm:
     name: build wasm, smoke and integration tests under wrangler dev

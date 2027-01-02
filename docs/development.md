@@ -3,7 +3,8 @@
 ## Development
 
 Every tool is pinned in `mise.toml`, including one dated nightly that is used
-only for fuzzing:
+only for fuzzing. The oldest Rust that `Cargo.toml` promises is the exception:
+`scripts/check-min-rust.sh` adds it with rustup.
 
 ```bash
 mise install

@@ -51,6 +51,7 @@ scripts/render-config.mjs  validates the deploy inputs, renders wrangler.deploy.
                     derives every instance name (`instanceNames`); testdata/ holds the golden
                     renders that prove production's output unchanged
 scripts/check-migrations.sh  merged migrations never change: each is as it first reached main
+scripts/check-min-rust.sh  the code still compiles with Cargo.toml's `rust-version`
 scripts/lib.sh      D1 database lookup shared by deploy.sh and seed.sh
 scripts/build-worker.sh  the build command of both wrangler configs: worker-build, then the function names go
                     (ADR-0033); `--keep-names` keeps them, to read a stack trace
@@ -84,8 +85,11 @@ SECURITY.md         private vulnerability reporting and supported versions
 ## Commands
 
 Tools come only from `mise.toml` (`mise install`). Never install Rust tooling
-another way, and pick stable releases. The one exception is the dated nightly
-that `cargo fuzz` needs, which `mise.toml` pins beside the stable toolchain.
+another way, and pick stable releases. There are two exceptions: the dated
+nightly that `cargo fuzz` needs, which `mise.toml` pins beside the stable
+toolchain, and the oldest Rust that `Cargo.toml` promises (`rust-version`),
+which `scripts/check-min-rust.sh` adds with rustup. Raise `rust-version` when
+the code needs a newer one.
 After changing `mise.toml`, run `mise lock` and commit both `mise.lock` and
 `.mise/locks/`, deleting version directories under `.mise/locks/` that
 `mise.lock` no longer references. The stable Rust version is repeated in
@@ -106,6 +110,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p gwc-worker --target wasm32-unknown-unknown -- -D warnings
 cargo deny check
 cargo test --workspace
+scripts/check-min-rust.sh            # adds the `rust-version` toolchain with rustup, then cargo check
 cargo llvm-cov -p gwc-core --summary-only --fail-under-lines 90
 GWC_CANONICAL_URL=http://gwc.example.org/ scripts/deploy.sh --dry-run   # render + bundle, no upload (see below)
 scripts/wasm-size.sh                 # after a build: the module within its byte budget
